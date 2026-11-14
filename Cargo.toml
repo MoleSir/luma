@@ -14,7 +14,7 @@ members = [
     "luma-onnx",
     "luma-ml",
     "luma-flash-attn",
-    "luma-dist",
+    "luma-dist", "luma-tvm",
 ]
 
 default-members = [
@@ -56,6 +56,8 @@ luma-flash-attn = { path = "./luma-flash-attn", package = "luma-flash-attn", ver
 luma-dist = { path = "./luma-dist", package = "luma-dist", version = "0.4.0" }
 
 thiserror = "2.0"
+libloading = "0.8"
+tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["std"] }
 rand = "0.9.2"

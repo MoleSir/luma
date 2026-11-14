@@ -1415,6 +1415,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "luma-tvm"
+version = "0.4.0"
+dependencies = [
+ "libloading 0.8.9",
+ "luma-cpu",
+ "luma-tensor",
+ "rand",
+ "tempfile",
+ "thiserror 2.0.19",
+]
+
+[[package]]
 name = "luma-wgpu"
 version = "0.4.0"
 dependencies = [

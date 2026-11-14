@@ -1,0 +1,241 @@
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, IterType, PrimFunc, Stmt, UnaryOp, VarId};
+
+// Expression precedence, from loosest to tightest.
+const PREC_OR: u8 = 0;
+const PREC_AND: u8 = 1;
+const PREC_CMP: u8 = 2;
+const PREC_NOT: u8 = 3;
+const PREC_ADD: u8 = 4;
+const PREC_MUL: u8 = 5;
+const PREC_NEG: u8 = 6;
+const PREC_ATOM: u8 = 7;
+
+/// A TVMScript-like printer. It collects variable and buffer names by walking
+/// the function, because the IR nodes themselves only store ids.
+pub struct Printer {
+    var_names: HashMap<VarId, String>,
+    buffer_names: HashMap<BufferId, String>,
+}
+
+impl Printer {
+    pub fn new(func: &PrimFunc) -> Self {
+        let mut printer = Self { var_names: HashMap::new(), buffer_names: HashMap::new() };
+
+        for param in &func.params {
+            printer.var_names.insert(param.id, param.name.clone());
+        }
+        for buffer in func.buffers.values() {
+            printer.buffer_names.insert(buffer.id, buffer.name.clone());
+        }
+        printer.collect_stmt(&func.body);
+
+        printer
+    }
+
+    fn collect_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Seq(stmts) => {
+                for stmt in stmts {
+                    self.collect_stmt(stmt);
+                }
+            }
+            Stmt::For(for_) => {
+                self.var_names.entry(for_.var.id).or_insert_with(|| for_.var.name.clone());
+                self.collect_stmt(&for_.body);
+            }
+            Stmt::BlockRealize(br) => {
+                let block = &br.block;
+                for iter in &block.iter_vars {
+                    self.var_names.entry(iter.var.id).or_insert_with(|| iter.var.name.clone());
+                }
+                for buffer in &block.alloc_buffers {
+                    self.buffer_names.entry(buffer.id).or_insert_with(|| buffer.name.clone());
+                }
+                self.collect_stmt(&block.body);
+                if let Some(init) = &block.init {
+                    self.collect_stmt(init);
+                }
+            }
+            Stmt::BufferStore(store) => {
+                self.buffer_names.entry(store.buffer).or_insert_with(|| format!("buf{}", store.buffer.0));
+            }
+            Stmt::Evaluate(_) => {}
+        }
+    }
+
+    fn var_name(&self, id: VarId) -> String {
+        self.var_names.get(&id).cloned().unwrap_or_else(|| format!("v{}", id.0))
+    }
+
+    fn buffer_name(&self, id: BufferId) -> String {
+        self.buffer_names.get(&id).cloned().unwrap_or_else(|| format!("buf{}", id.0))
+    }
+
+    pub fn expr(&self, expr: &Expr) -> String {
+        self.expr_at(expr, 0)
+    }
+
+    fn expr_at(&self, expr: &Expr, parent_prec: u8) -> String {
+        let (text, prec) = match expr {
+            Expr::IntImm { value, .. } => (value.to_string(), PREC_ATOM),
+            Expr::FloatImm { value, .. } => (format!("{value:?}"), PREC_ATOM),
+            Expr::BoolImm(value) => ((if *value { "True" } else { "False" }).to_string(), PREC_ATOM),
+            Expr::Var(id) => (self.var_name(*id), PREC_ATOM),
+            Expr::BufferLoad { buffer, indices, .. } => {
+                let indices = indices.iter().map(|index| self.expr_at(index, 0)).collect::<Vec<_>>().join(", ");
+                (format!("{}[{}]", self.buffer_name(*buffer), indices), PREC_ATOM)
+            }
+            Expr::Binary { op, lhs, rhs } => match op {
+                BinaryOp::Add => (self.binary(lhs, rhs, PREC_ADD, PREC_ADD + 1, "+"), PREC_ADD),
+                BinaryOp::Sub => (self.binary(lhs, rhs, PREC_ADD, PREC_ADD + 1, "-"), PREC_ADD),
+                BinaryOp::Mul => (self.binary(lhs, rhs, PREC_MUL, PREC_MUL + 1, "*"), PREC_MUL),
+                BinaryOp::Div => (self.binary(lhs, rhs, PREC_MUL, PREC_MUL + 1, "/"), PREC_MUL),
+                BinaryOp::FloorDiv => (self.binary(lhs, rhs, PREC_MUL, PREC_MUL + 1, "//"), PREC_MUL),
+                BinaryOp::Mod => (self.binary(lhs, rhs, PREC_MUL, PREC_MUL + 1, "%"), PREC_MUL),
+                BinaryOp::Max => (format!("T.max({}, {})", self.expr_at(lhs, 0), self.expr_at(rhs, 0)), PREC_ATOM),
+                BinaryOp::Min => (format!("T.min({}, {})", self.expr_at(lhs, 0), self.expr_at(rhs, 0)), PREC_ATOM),
+            },
+            Expr::Unary { op, value } => match op {
+                UnaryOp::Neg => (format!("-{}", self.expr_at(value, PREC_NEG)), PREC_NEG),
+                UnaryOp::Not => (format!("not {}", self.expr_at(value, PREC_NOT)), PREC_NOT),
+            },
+            Expr::Cmp { op, lhs, rhs } => {
+                let op = match op {
+                    CmpOp::Lt => "<",
+                    CmpOp::Le => "<=",
+                    CmpOp::Gt => ">",
+                    CmpOp::Ge => ">=",
+                    CmpOp::Eq => "==",
+                    CmpOp::Ne => "!=",
+                };
+                (format!("{} {} {}", self.expr_at(lhs, PREC_CMP + 1), op, self.expr_at(rhs, PREC_CMP + 1)), PREC_CMP)
+            }
+            Expr::And(lhs, rhs) => (self.binary(lhs, rhs, PREC_AND, PREC_AND + 1, "and"), PREC_AND),
+            Expr::Or(lhs, rhs) => (self.binary(lhs, rhs, PREC_OR, PREC_OR + 1, "or"), PREC_OR),
+            Expr::Select { cond, true_value, false_value } => (
+                format!("T.if_then_else({}, {}, {})", self.expr_at(cond, 0), self.expr_at(true_value, 0), self.expr_at(false_value, 0)),
+                PREC_ATOM,
+            ),
+            Expr::Cast { dtype, value } => (format!("T.cast({}, \"{}\")", self.expr_at(value, 0), dtype), PREC_ATOM),
+        };
+
+        if prec < parent_prec { format!("({text})") } else { text }
+    }
+
+    fn binary(&self, lhs: &Expr, rhs: &Expr, prec: u8, rhs_prec: u8, op: &str) -> String {
+        format!("{} {} {}", self.expr_at(lhs, prec), op, self.expr_at(rhs, rhs_prec))
+    }
+
+    fn shape(&self, shape: &[usize]) -> String {
+        match shape {
+            [] => "()".to_string(),
+            [single] => format!("({},)", single),
+            _ => format!("({})", shape.iter().map(|dim| format!("{}", dim)).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    pub fn stmt(&self, stmt: &Stmt) -> String {
+        self.stmt_at(stmt, 0)
+    }
+
+    fn stmt_at(&self, stmt: &Stmt, indent: usize) -> String {
+        let mut out = String::new();
+        self.write_stmt(stmt, indent, &mut out);
+        out
+    }
+
+    fn write_stmt(&self, stmt: &Stmt, indent: usize, out: &mut String) {
+        let pad = "    ".repeat(indent);
+
+        match stmt {
+            Stmt::Seq(stmts) => {
+                for stmt in stmts {
+                    self.write_stmt(stmt, indent, out);
+                }
+            }
+            Stmt::For(for_) => {
+                let kind = match for_.kind {
+                    ForKind::Serial => "serial",
+                    ForKind::Parallel => "parallel",
+                    ForKind::Vectorized => "vectorized",
+                    ForKind::Unrolled => "unrolled",
+                };
+
+                out.push_str(&pad);
+                out.push_str(&format!("for {} in T.{}({}):\n", self.var_name(for_.var.id), kind, for_.len));
+
+                self.write_stmt(&for_.body, indent + 1, out);
+            }
+            Stmt::BlockRealize(br) => {
+                let block = &br.block;
+                out.push_str(&pad);
+                out.push_str(&format!("with T.block(\"{}\"):\n", block.name));
+
+                let inner = indent + 1;
+                let inner_pad = "    ".repeat(inner);
+
+                for (iter, value) in block.iter_vars.iter().zip(&br.iter_values) {
+                    let axis = match iter.iter_type {
+                        IterType::Spatial => "spatial",
+                        IterType::Reduce => "reduce",
+                    };
+                    out.push_str(&format!(
+                        "{}{} = T.axis.{}({}, {})\n",
+                        inner_pad,
+                        self.var_name(iter.var.id),
+                        axis,
+                        iter.len,
+                        self.expr(value)
+                    ));
+                }
+
+                if !matches!(br.predicate, Expr::BoolImm(true)) {
+                    out.push_str(&format!("{}# predicate: {}\n", inner_pad, self.expr(&br.predicate)));
+                }
+
+                if let Some(init) = &block.init {
+                    out.push_str(&format!("{}with T.init():\n", inner_pad));
+                    self.write_stmt(init, inner + 1, out);
+                }
+                self.write_stmt(&block.body, inner, out);
+            }
+            Stmt::BufferStore(store) => {
+                let indices = store.indices.iter().map(|index| self.expr(index)).collect::<Vec<_>>().join(", ");
+                out.push_str(&format!("{}{}[{}] = {}\n", pad, self.buffer_name(store.buffer), indices, self.expr(&store.value)));
+            }
+            Stmt::Evaluate(expr) => {
+                out.push_str(&pad);
+                out.push_str(&self.expr(expr));
+                out.push('\n');
+            }
+        }
+    }
+}
+
+impl fmt::Display for PrimFunc {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let printer = Printer::new(self);
+        let name = match self.attrs.get("global_symbol") {
+            Some(AttrValue::String(name)) => name.as_str(),
+            _ => "main",
+        };
+
+        writeln!(f, "@T.prim_func")?;
+        write!(f, "def {}(", name)?;
+        for (index, param) in self.params.iter().enumerate() {
+            if index > 0 {
+                write!(f, ", ")?;
+            }
+            let param_name = printer.var_name(param.id);
+            match self.buffer_map.get(&param.id).and_then(|id| self.buffers.get(id)) {
+                Some(buffer) => write!(f, "{}: T.Buffer({}, \"{}\")", param_name, printer.shape(&buffer.shape), buffer.dtype)?,
+                None => write!(f, "{}: T.{}", param_name, param.dtype)?,
+            }
+        }
+        writeln!(f, "):")?;
+        write!(f, "{}", printer.stmt_at(&self.body, 1))
+    }
+}

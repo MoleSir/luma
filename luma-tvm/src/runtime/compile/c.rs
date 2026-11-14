@@ -1,0 +1,555 @@
+use crate::tir::{
+    AttrValue, BinaryOp, BlockRealize, Buffer, BufferId, CmpOp, DataType, Expr, For, ForKind, IterType, PrimFunc, Stmt, UnaryOp, VarId,
+};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use thiserror::Error;
+
+pub type KernelFn = unsafe extern "C" fn(*mut *mut c_void);
+
+#[derive(Debug, Error)]
+pub enum CError {
+    #[error("unsupported dtype for C lowering: {0:?}")]
+    UnsupportedDtype(DataType),
+    #[error("buffer {0:?} is not registered")]
+    UnknownBuffer(BufferId),
+    #[error("variable {0:?} is not bound")]
+    UnknownVar(VarId),
+    #[error("index count mismatch for buffer `{buffer}`: expected {expected}, got {got}")]
+    IndexCountMismatch { buffer: String, expected: usize, got: usize },
+    #[error("buffer `{0}` is too large to linearize")]
+    BufferTooLarge(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    #[error("malformed IR: {0}")]
+    MalformedIr(String),
+}
+
+pub type CResult<T> = Result<T, CError>;
+
+#[derive(Clone, Debug)]
+pub struct GenerateC {
+    pub source: String,
+    pub needs_parallel: bool,
+    pub needs_simd: bool,
+}
+
+pub fn generate_c(func: &PrimFunc) -> CResult<GenerateC> {
+    let mut printer = Printer::new(func);
+    printer.begin()?;
+    printer.stmt(&func.body)?;
+    printer.end();
+    Ok(GenerateC { source: printer.out, needs_parallel: printer.needs_parallel, needs_simd: printer.needs_simd })
+}
+
+#[derive(Clone)]
+struct VarInfo {
+    name: String,
+}
+
+#[derive(Clone)]
+struct BufferInfo {
+    name: String,
+    dtype: DataType,
+    shape: Vec<usize>,
+    strides: Vec<i64>,
+}
+
+impl BufferInfo {
+    fn new(buffer: &Buffer) -> CResult<Self> {
+        Ok(Self {
+            name: c_buffer_name(buffer.id),
+            dtype: buffer.dtype,
+            shape: buffer.shape.clone(),
+            strides: row_major_strides(&buffer.shape)?,
+        })
+    }
+
+    fn total_len(&self) -> CResult<usize> {
+        self.shape
+            .iter()
+            .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+            .ok_or_else(|| CError::BufferTooLarge(self.name.clone()))
+    }
+}
+
+pub struct Printer<'a> {
+    func: &'a PrimFunc,
+    out: String,
+    indent: usize,
+    needs_parallel: bool,
+    needs_simd: bool,
+    vars: HashMap<VarId, VarInfo>,
+    buffers: HashMap<BufferId, BufferInfo>,
+    active_buffers: Vec<BufferId>,
+    written: HashSet<BufferId>,
+}
+
+impl<'a> Printer<'a> {
+    fn new(func: &'a PrimFunc) -> Self {
+        let mut written = HashSet::new();
+        collect_written(&func.body, &mut written);
+        Self {
+            func,
+            out: String::new(),
+            indent: 0,
+            needs_parallel: false,
+            needs_simd: false,
+            vars: HashMap::new(),
+            buffers: HashMap::new(),
+            active_buffers: Vec::new(),
+            written,
+        }
+    }
+
+    fn begin(&mut self) -> CResult<()> {
+        self.out.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <math.h>\n\n");
+        self.out.push_str("static inline int64_t tir_floordiv(int64_t a, int64_t b) {\n");
+        self.out.push_str("    int64_t q = a / b;\n");
+        self.out.push_str("    if ((a % b != 0) && ((a < 0) != (b < 0))) q -= 1;\n");
+        self.out.push_str("    return q;\n");
+        self.out.push_str("}\n\n");
+        self.out.push_str("static inline int64_t tir_floormod(int64_t a, int64_t b) {\n");
+        self.out.push_str("    return a - tir_floordiv(a, b) * b;\n");
+        self.out.push_str("}\n\n");
+
+        let function_name = match self.func.attrs.get("global_symbol") {
+            Some(AttrValue::String(name)) => sanitize_ident(name),
+            _ => "main".to_string(),
+        };
+        self.out.push_str(&format!("void {}(void** args) {{\n", function_name));
+        self.indent += 1;
+
+        let buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
+        for (id, buffer) in buffers {
+            if let Entry::Vacant(entry) = self.buffers.entry(id) {
+                entry.insert(BufferInfo::new(&buffer)?);
+            }
+        }
+
+        let params = self.func.params.clone();
+        let buffer_map = self.func.buffer_map.clone();
+        if params.is_empty() {
+            self.line("(void)args;");
+        }
+
+        for (index, param) in params.iter().enumerate() {
+            if let Some(buffer_id) = buffer_map.get(&param.id) {
+                let info = self.buffers.get(buffer_id).cloned().ok_or(CError::UnknownBuffer(*buffer_id))?;
+                let ctype = c_type(info.dtype)?;
+                let qualifier = if self.written.contains(buffer_id) { "" } else { "const " };
+                self.line(&format!("{}{}* restrict {} = ({}{}*)args[{}];", qualifier, ctype, info.name, qualifier, ctype, index));
+                self.vars.insert(param.id, VarInfo { name: info.name });
+            } else {
+                let ctype = c_type(param.dtype)?;
+                let name = c_var_name(param.id);
+                if param.dtype == DataType::Handle {
+                    self.line(&format!("void* {} = args[{}];", name, index));
+                } else {
+                    self.line(&format!("{} {} = *({}*)args[{}];", ctype, name, ctype, index));
+                }
+                self.vars.insert(param.id, VarInfo { name });
+            }
+        }
+
+        Ok(())
+    }
+
+    fn end(&mut self) {
+        self.indent = self.indent.saturating_sub(1);
+        self.out.push_str("}\n");
+    }
+
+    fn line(&mut self, text: &str) {
+        for _ in 0..self.indent {
+            self.out.push_str("    ");
+        }
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) -> CResult<()> {
+        match stmt {
+            Stmt::Seq(stmts) => {
+                for stmt in stmts {
+                    self.stmt(stmt)?;
+                }
+            }
+            Stmt::For(for_) => self.emit_for(for_)?,
+            Stmt::BlockRealize(br) => self.emit_block_realize(br)?,
+            Stmt::BufferStore(store) => {
+                let info = self.buffers.get(&store.buffer).cloned().ok_or(CError::UnknownBuffer(store.buffer))?;
+                let index = self.linear_index(&info, &store.indices)?;
+                let value = self.expr(&store.value)?;
+                self.line(&format!("{}[{}] = {};", info.name, index, value));
+            }
+            Stmt::Evaluate(expr) => {
+                let value = self.expr(expr)?;
+                self.line(&format!("{};", value));
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_for(&mut self, for_: &For) -> CResult<()> {
+        match for_.kind {
+            ForKind::Parallel => {
+                self.needs_parallel = true;
+                self.line("#ifdef _OPENMP");
+                self.line("#pragma omp parallel for");
+                self.line("#endif");
+            }
+            ForKind::Vectorized => {
+                self.needs_simd = true;
+                self.line("#ifdef _OPENMP");
+                self.line("#pragma omp simd");
+                self.line("#endif");
+            }
+            ForKind::Unrolled => {
+                self.line("#if defined(__GNUC__)");
+                self.line("#pragma GCC unroll 4");
+                self.line("#endif");
+            }
+            ForKind::Serial => {}
+        }
+
+        let var = c_var_name(for_.var.id);
+        self.line(&format!("for (int64_t {var} = 0; {var} < {}LL; ++{var}) {{", for_.len));
+        self.vars.insert(for_.var.id, VarInfo { name: var });
+        self.indent += 1;
+        self.stmt(&for_.body)?;
+        self.indent -= 1;
+        self.line("}");
+        self.vars.remove(&for_.var.id);
+        Ok(())
+    }
+
+    fn emit_block_realize(&mut self, br: &BlockRealize) -> CResult<()> {
+        self.line("{");
+        self.indent += 1;
+
+        let mut declared_buffers = Vec::new();
+        for buffer in &br.block.alloc_buffers {
+            if let Entry::Vacant(entry) = self.buffers.entry(buffer.id) {
+                entry.insert(BufferInfo::new(buffer)?);
+            }
+            if !self.active_buffers.contains(&buffer.id) {
+                let info = self.buffers.get(&buffer.id).cloned().ok_or(CError::UnknownBuffer(buffer.id))?;
+                let ctype = c_type(info.dtype)?;
+                let len = info.total_len()?.max(1);
+                self.line(&format!("{} {}[{}];", ctype, info.name, len));
+                self.active_buffers.push(buffer.id);
+                declared_buffers.push(buffer.id);
+            }
+        }
+
+        if br.block.iter_vars.len() != br.iter_values.len() {
+            return Err(CError::MalformedIr(format!(
+                "block `{}` has {} axes but {} iter_values",
+                br.block.name,
+                br.block.iter_vars.len(),
+                br.iter_values.len()
+            )));
+        }
+
+        let mut inserted_vars = Vec::new();
+        for (iter, value) in br.block.iter_vars.iter().zip(&br.iter_values) {
+            let name = c_var_name(iter.var.id);
+            let value = self.expr(value)?;
+            self.line(&format!("int64_t {} = {};", name, value));
+            self.vars.insert(iter.var.id, VarInfo { name });
+            inserted_vars.push(iter.var.id);
+        }
+
+        let predicate = self.expr(&br.predicate)?;
+        let has_predicate = !matches!(&br.predicate, Expr::BoolImm(true));
+        if has_predicate {
+            self.line(&format!("if ({}) {{", predicate));
+            self.indent += 1;
+        }
+
+        if let Some(init) = &br.block.init {
+            let mut conditions = Vec::new();
+            for (iter, value) in br.block.iter_vars.iter().zip(&br.iter_values) {
+                if iter.iter_type == IterType::Reduce {
+                    match value {
+                        Expr::Var(id) if self.vars.contains_key(id) => {
+                            conditions.push(format!("{} == 0", c_var_name(*id)));
+                        }
+                        _ => {
+                            return Err(CError::Unsupported("init requires each reduce axis to map directly to a loop var".to_string()));
+                        }
+                    }
+                }
+            }
+            if conditions.is_empty() {
+                self.stmt(init)?;
+            } else {
+                self.line(&format!("if ({}) {{", conditions.join(" && ")));
+                self.indent += 1;
+                self.stmt(init)?;
+                self.indent -= 1;
+                self.line("}");
+            }
+        }
+
+        self.stmt(&br.block.body)?;
+
+        if has_predicate {
+            self.indent -= 1;
+            self.line("}");
+        }
+
+        for id in inserted_vars.into_iter().rev() {
+            self.vars.remove(&id);
+        }
+        for _ in declared_buffers.into_iter().rev() {
+            self.active_buffers.pop();
+        }
+        self.indent -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    fn linear_index(&self, info: &BufferInfo, indices: &[Expr]) -> CResult<String> {
+        if indices.len() != info.shape.len() {
+            return Err(CError::IndexCountMismatch { buffer: info.name.clone(), expected: info.shape.len(), got: indices.len() });
+        }
+
+        let mut terms = Vec::new();
+        for (index, stride) in indices.iter().zip(&info.strides) {
+            if *stride == 0 {
+                continue;
+            }
+            let index = self.expr(index)?;
+            if *stride == 1 {
+                terms.push(format!("({})", index));
+            } else {
+                terms.push(format!("((int64_t){} * ({}))", stride, index));
+            }
+        }
+        if terms.is_empty() { Ok("0".to_string()) } else { Ok(terms.join(" + ")) }
+    }
+
+    fn expr(&self, expr: &Expr) -> CResult<String> {
+        match expr {
+            Expr::IntImm { dtype, value } => int_literal(*dtype, *value),
+            Expr::FloatImm { dtype, value } => float_literal(*dtype, *value),
+            Expr::BoolImm(value) => Ok(if *value { "true".to_string() } else { "false".to_string() }),
+            Expr::Var(id) => self.vars.get(id).map(|info| info.name.clone()).ok_or(CError::UnknownVar(*id)),
+            Expr::BufferLoad { buffer, indices, .. } => {
+                let info = self.buffers.get(buffer).ok_or(CError::UnknownBuffer(*buffer))?;
+                let index = self.linear_index(info, indices)?;
+                Ok(format!("{}[{}]", info.name, index))
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let lhs = self.expr(lhs)?;
+                let rhs = self.expr(rhs)?;
+                match op {
+                    BinaryOp::Add => Ok(format!("({lhs} + {rhs})")),
+                    BinaryOp::Sub => Ok(format!("({lhs} - {rhs})")),
+                    BinaryOp::Mul => Ok(format!("({lhs} * {rhs})")),
+                    BinaryOp::Div => Ok(format!("({lhs} / {rhs})")),
+                    BinaryOp::FloorDiv => Ok(format!("tir_floordiv({lhs}, {rhs})")),
+                    BinaryOp::Mod => Ok(format!("tir_floormod({lhs}, {rhs})")),
+                    BinaryOp::Max => Ok(format!("(({lhs}) > ({rhs}) ? ({lhs}) : ({rhs}))")),
+                    BinaryOp::Min => Ok(format!("(({lhs}) < ({rhs}) ? ({lhs}) : ({rhs}))")),
+                }
+            }
+            Expr::Unary { op, value } => {
+                let value = self.expr(value)?;
+                match op {
+                    UnaryOp::Neg => Ok(format!("(-{value})")),
+                    UnaryOp::Not => Ok(format!("(!{value})")),
+                }
+            }
+            Expr::Cmp { op, lhs, rhs } => {
+                let op = match op {
+                    CmpOp::Lt => "<",
+                    CmpOp::Le => "<=",
+                    CmpOp::Gt => ">",
+                    CmpOp::Ge => ">=",
+                    CmpOp::Eq => "==",
+                    CmpOp::Ne => "!=",
+                };
+                Ok(format!("({} {} {})", self.expr(lhs)?, op, self.expr(rhs)?))
+            }
+            Expr::And(lhs, rhs) => Ok(format!("({} && {})", self.expr(lhs)?, self.expr(rhs)?)),
+            Expr::Or(lhs, rhs) => Ok(format!("({} || {})", self.expr(lhs)?, self.expr(rhs)?)),
+            Expr::Select { cond, true_value, false_value } => {
+                Ok(format!("(({}) ? ({}) : ({}))", self.expr(cond)?, self.expr(true_value)?, self.expr(false_value)?))
+            }
+            Expr::Cast { dtype, value } => {
+                let ctype = c_type(*dtype)?;
+                Ok(format!("(({})({}))", ctype, self.expr(value)?))
+            }
+        }
+    }
+}
+
+fn c_type(dtype: DataType) -> CResult<&'static str> {
+    match dtype {
+        DataType::Bool => Ok("bool"),
+        DataType::Int32 => Ok("int32_t"),
+        DataType::Int64 => Ok("int64_t"),
+        DataType::Float16 => Err(CError::UnsupportedDtype(dtype)),
+        DataType::Float32 => Ok("float"),
+        DataType::Handle => Ok("void*"),
+    }
+}
+
+fn int_literal(dtype: DataType, value: i64) -> CResult<String> {
+    match dtype {
+        DataType::Int32 => Ok(format!("{}", value)),
+        DataType::Int64 => Ok(format!("{}LL", value)),
+        DataType::Bool => Ok(if value != 0 { "true".to_string() } else { "false".to_string() }),
+        _ => Err(CError::UnsupportedDtype(dtype)),
+    }
+}
+
+fn float_literal(dtype: DataType, value: f64) -> CResult<String> {
+    match dtype {
+        DataType::Float32 => {
+            if value.is_nan() {
+                Ok("NAN".to_string())
+            } else if value.is_infinite() {
+                Ok(if value.is_sign_negative() { "-INFINITY".to_string() } else { "INFINITY".to_string() })
+            } else {
+                Ok(format!("{:?}f", value))
+            }
+        }
+        _ => Err(CError::UnsupportedDtype(dtype)),
+    }
+}
+
+fn row_major_strides(shape: &[usize]) -> CResult<Vec<i64>> {
+    let mut strides = vec![0i64; shape.len()];
+    let mut stride = 1i64;
+    for index in (0..shape.len()).rev() {
+        strides[index] = stride;
+        let dim = i64::try_from(shape[index]).map_err(|_| CError::BufferTooLarge(format!("shape {shape:?}")))?;
+        stride = stride.checked_mul(dim).ok_or_else(|| CError::BufferTooLarge(format!("shape {shape:?}")))?;
+    }
+    Ok(strides)
+}
+
+fn c_buffer_name(id: BufferId) -> String {
+    format!("b{}", id.0)
+}
+
+fn c_var_name(id: VarId) -> String {
+    format!("v{}", id.0)
+}
+
+fn sanitize_ident(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        out.push_str("kernel");
+    }
+    if out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
+    }
+    out
+}
+
+fn collect_written(stmt: &Stmt, written: &mut HashSet<BufferId>) {
+    match stmt {
+        Stmt::Seq(stmts) => {
+            for stmt in stmts {
+                collect_written(stmt, written);
+            }
+        }
+        Stmt::For(for_) => collect_written(&for_.body, written),
+        Stmt::BlockRealize(br) => {
+            collect_written(&br.block.body, written);
+            if let Some(init) = &br.block.init {
+                collect_written(init, written);
+            }
+        }
+        Stmt::BufferStore(store) => {
+            written.insert(store.buffer);
+        }
+        Stmt::Evaluate(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tir::{BlockBuilder, PrimFuncBuilder, grid};
+
+    fn matmul_func() -> PrimFunc {
+        let mut func_builder = PrimFuncBuilder::new("main");
+        let a = func_builder.param("A", [4, 4], DataType::Float32);
+        let b = func_builder.param("B", [4, 4], DataType::Float32);
+        let c = func_builder.param("C", [4, 4], DataType::Float32);
+
+        let body = grid([("i", 4), ("j", 4), ("k", 4)], |[i, j, k]| {
+            let mut builder = BlockBuilder::new();
+            let vi = builder.spatial_axis("vi", 4, i);
+            let vj = builder.spatial_axis("vj", 4, j);
+            let vk = builder.reduce_axis("vk", 4, k);
+            builder
+                .init(c.store([&vi, &vj], 0.0f32))
+                .body(c.store([&vi, &vj], c.load([&vi, &vj]) + a.load([&vi, &vk]) * b.load([&vk, &vj])));
+            builder.build("C").unwrap()
+        });
+
+        func_builder.finish(body)
+    }
+
+    #[test]
+    fn row_major_strides_are_correct() {
+        assert_eq!(row_major_strides(&[2, 3, 4]).unwrap(), vec![12, 4, 1]);
+        assert_eq!(row_major_strides(&[5]).unwrap(), vec![1]);
+        assert!(row_major_strides(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn generates_matmul_c() {
+        let func = matmul_func();
+        let out = generate_c(&func).unwrap();
+        assert!(out.source.contains("#include <stdint.h>"));
+        assert!(out.source.contains("void main(void** args)"));
+        assert!(out.source.contains("const float* restrict b"));
+        assert!(out.source.contains("float* restrict b"));
+        assert!(out.source.contains("for (int64_t v"));
+        assert!(out.source.contains(" == 0) {"));
+        assert!(!out.needs_parallel);
+        assert!(!out.needs_simd);
+    }
+
+    #[test]
+    fn lowers_scalar_param() {
+        let mut func_builder = PrimFuncBuilder::new("main");
+        let n = func_builder.scalar_param("n", DataType::Int64);
+        let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
+        let out = generate_c(&func).unwrap();
+        assert!(out.source.contains("int64_t v"));
+        assert!(out.source.contains("*(int64_t*)args[0]"));
+    }
+
+    #[test]
+    fn rejects_unsupported_dtype() {
+        let mut func_builder = PrimFuncBuilder::new("main");
+        let _a = func_builder.param("A", [2, 2], DataType::Float16);
+        let func = func_builder.finish(Stmt::Evaluate(Expr::int64(0)));
+        assert!(matches!(generate_c(&func), Err(CError::UnsupportedDtype(DataType::Float16))));
+    }
+
+    #[test]
+    fn rejects_wrong_index_count() {
+        let mut func_builder = PrimFuncBuilder::new("main");
+        let a = func_builder.param("A", [2, 2], DataType::Float32);
+        let func = func_builder.finish(Stmt::Evaluate(a.load([0i64])));
+        assert!(matches!(generate_c(&func), Err(CError::IndexCountMismatch { .. })));
+    }
+}

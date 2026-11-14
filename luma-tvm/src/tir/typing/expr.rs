@@ -1,0 +1,488 @@
+use crate::tir::{BinaryOp, CmpOp, DataType, Expr, UnaryOp, Var, VarId};
+use std::{
+    collections::HashMap,
+    ops::{Add, Div, Mul, Neg, Sub},
+};
+
+impl From<VarId> for Expr {
+    fn from(id: VarId) -> Self {
+        Expr::Var(id)
+    }
+}
+
+impl From<&Var> for Expr {
+    fn from(var: &Var) -> Self {
+        Expr::var(var)
+    }
+}
+
+impl From<Var> for Expr {
+    fn from(var: Var) -> Self {
+        Expr::var(&var)
+    }
+}
+
+impl From<bool> for Expr {
+    fn from(value: bool) -> Self {
+        Expr::BoolImm(value)
+    }
+}
+
+impl From<i32> for Expr {
+    fn from(value: i32) -> Self {
+        Expr::int(DataType::Int32, value as i64)
+    }
+}
+
+impl From<i64> for Expr {
+    fn from(value: i64) -> Self {
+        Expr::int(DataType::Int64, value)
+    }
+}
+
+impl From<usize> for Expr {
+    fn from(value: usize) -> Self {
+        Expr::int(DataType::Int64, value as i64)
+    }
+}
+
+impl From<f32> for Expr {
+    fn from(value: f32) -> Self {
+        Expr::float(DataType::Float32, value as f64)
+    }
+}
+
+impl From<f64> for Expr {
+    fn from(value: f64) -> Self {
+        Expr::float(DataType::Float32, value)
+    }
+}
+
+macro_rules! impl_expr_binop {
+    ($trait:ident, $method:ident, $op:ident) => {
+        impl $trait for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<i32> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: i32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<i64> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: i64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f32> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: f32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f64> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: f64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<usize> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: usize) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<&Expr> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: &Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.clone()) }
+            }
+        }
+
+        impl $trait<Expr> for i32 {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<Expr> for i64 {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<Expr> for f32 {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<Expr> for f64 {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<Expr> for usize {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
+            }
+        }
+    };
+}
+
+impl_expr_binop!(Add, add, Add);
+impl_expr_binop!(Sub, sub, Sub);
+impl_expr_binop!(Mul, mul, Mul);
+impl_expr_binop!(Div, div, Div);
+
+macro_rules! impl_var_binop {
+    ($trait:ident, $method:ident, $op:ident) => {
+        impl $trait<Expr> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<&Expr> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: &Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.clone()) }
+            }
+        }
+
+        impl $trait<&Var> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: &Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.expr()) }
+            }
+        }
+
+        impl $trait<Var> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.expr()) }
+            }
+        }
+
+        impl $trait<i32> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: i32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<i64> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: i64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<usize> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: usize) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f32> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: f32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f64> for &Var {
+            type Output = Expr;
+            fn $method(self, rhs: f64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<Expr> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs) }
+            }
+        }
+
+        impl $trait<&Expr> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: &Expr) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.clone()) }
+            }
+        }
+
+        impl $trait<&Var> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: &Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.expr()) }
+            }
+        }
+
+        impl $trait<Var> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.expr()) }
+            }
+        }
+
+        impl $trait<i32> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: i32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<i64> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: i64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<usize> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: usize) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f32> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: f32) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<f64> for Var {
+            type Output = Expr;
+            fn $method(self, rhs: f64) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
+            }
+        }
+
+        impl $trait<&Var> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: &Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.expr()) }
+            }
+        }
+
+        impl $trait<Var> for Expr {
+            type Output = Expr;
+            fn $method(self, rhs: Var) -> Expr {
+                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.expr()) }
+            }
+        }
+    };
+}
+
+impl_var_binop!(Add, add, Add);
+impl_var_binop!(Sub, sub, Sub);
+impl_var_binop!(Mul, mul, Mul);
+impl_var_binop!(Div, div, Div);
+
+impl Neg for &Var {
+    type Output = Expr;
+    fn neg(self) -> Expr {
+        Expr::Unary { op: UnaryOp::Neg, value: Box::new(self.expr()) }
+    }
+}
+
+impl Neg for Var {
+    type Output = Expr;
+    fn neg(self) -> Expr {
+        Expr::Unary { op: UnaryOp::Neg, value: Box::new(self.expr()) }
+    }
+}
+
+impl Neg for Expr {
+    type Output = Expr;
+
+    fn neg(self) -> Expr {
+        Expr::Unary { op: UnaryOp::Neg, value: Box::new(self) }
+    }
+}
+
+impl Expr {
+    pub fn var(var: &Var) -> Expr {
+        Expr::Var(var.id)
+    }
+
+    pub fn int(dtype: DataType, value: i64) -> Expr {
+        Expr::IntImm { dtype, value }
+    }
+
+    pub fn float(dtype: DataType, value: f64) -> Expr {
+        Expr::FloatImm { dtype, value }
+    }
+
+    pub fn int32(value: i64) -> Expr {
+        Expr::int(DataType::Int32, value)
+    }
+
+    pub fn int64(value: i64) -> Expr {
+        Expr::int(DataType::Int64, value)
+    }
+
+    pub fn float32(value: f64) -> Expr {
+        Expr::float(DataType::Float32, value)
+    }
+
+    pub fn boolean(value: bool) -> Expr {
+        Expr::BoolImm(value)
+    }
+
+    pub fn cast(self, dtype: DataType) -> Expr {
+        Expr::Cast { dtype, value: Box::new(self) }
+    }
+
+    pub fn substitute(&self, map: &HashMap<VarId, Expr>) -> Self {
+        match self {
+            Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) => self.clone(),
+            Expr::Var(id) => map.get(id).cloned().unwrap_or_else(|| self.clone()),
+            Expr::BufferLoad { buffer, dtype, indices } => {
+                Expr::BufferLoad { buffer: *buffer, dtype: *dtype, indices: indices.iter().map(|index| index.substitute(map)).collect() }
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                Expr::Binary { op: *op, lhs: Box::new(lhs.substitute(map)), rhs: Box::new(rhs.substitute(map)) }
+            }
+            Expr::Unary { op, value } => Expr::Unary { op: *op, value: Box::new(value.substitute(map)) },
+            Expr::Cmp { op, lhs, rhs } => Expr::Cmp { op: *op, lhs: Box::new(lhs.substitute(map)), rhs: Box::new(rhs.substitute(map)) },
+            Expr::And(lhs, rhs) => Expr::And(Box::new(lhs.substitute(map)), Box::new(rhs.substitute(map))),
+            Expr::Or(lhs, rhs) => Expr::Or(Box::new(lhs.substitute(map)), Box::new(rhs.substitute(map))),
+            Expr::Select { cond, true_value, false_value } => Expr::Select {
+                cond: Box::new(cond.substitute(map)),
+                true_value: Box::new(true_value.substitute(map)),
+                false_value: Box::new(false_value.substitute(map)),
+            },
+            Expr::Cast { dtype, value } => Expr::Cast { dtype: *dtype, value: Box::new(value.substitute(map)) },
+        }
+    }
+}
+
+pub fn cast(value: impl Into<Expr>, dtype: DataType) -> Expr {
+    value.into().cast(dtype)
+}
+
+fn cmp(op: CmpOp, lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Cmp { op, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+}
+
+pub fn lt(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Lt, lhs, rhs)
+}
+
+pub fn le(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Le, lhs, rhs)
+}
+
+pub fn gt(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Gt, lhs, rhs)
+}
+
+pub fn ge(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Ge, lhs, rhs)
+}
+
+/// Named `eq_expr` to avoid confusion with `PartialEq::eq`.
+pub fn eq(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Eq, lhs, rhs)
+}
+
+pub fn ne(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    cmp(CmpOp::Ne, lhs, rhs)
+}
+
+pub fn and(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::And(Box::new(lhs.into()), Box::new(rhs.into()))
+}
+
+pub fn or(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Or(Box::new(lhs.into()), Box::new(rhs.into()))
+}
+
+pub fn not(value: impl Into<Expr>) -> Expr {
+    Expr::Unary { op: UnaryOp::Not, value: Box::new(value.into()) }
+}
+
+pub fn min(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Binary { op: BinaryOp::Min, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+}
+
+pub fn max(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Binary { op: BinaryOp::Max, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+}
+
+pub fn select(cond: impl Into<Expr>, true_value: impl Into<Expr>, false_value: impl Into<Expr>) -> Expr {
+    Expr::Select { cond: Box::new(cond.into()), true_value: Box::new(true_value.into()), false_value: Box::new(false_value.into()) }
+}
+
+pub fn floordiv(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Binary { op: BinaryOp::FloorDiv, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+}
+
+pub fn floormod(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    Expr::Binary { op: BinaryOp::Mod, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+}
+
+/// Ceiling division for positive integers: `(a + b - 1) / b`.
+pub fn ceildiv(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
+    let lhs = lhs.into();
+    let rhs = rhs.into();
+    (lhs + rhs.clone() - Expr::int64(1)) / rhs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expr_constructors() {
+        let i = Var::new("i", DataType::Int64);
+        assert_eq!(i.expr(), Expr::Var(i.id));
+        assert_eq!(Expr::var(&i), Expr::Var(i.id));
+        assert_eq!(Expr::int(DataType::Int32, 3), Expr::IntImm { dtype: DataType::Int32, value: 3 });
+        assert_eq!(Expr::float(DataType::Float32, 0.5), Expr::FloatImm { dtype: DataType::Float32, value: 0.5 });
+        assert_eq!(Expr::from(32usize), Expr::IntImm { dtype: DataType::Int64, value: 32 });
+    }
+
+    #[test]
+    fn var_and_scalar_operators() {
+        let i = Var::new("i", DataType::Int64);
+        let j = Var::new("j", DataType::Int64);
+
+        let index = &i * 32usize + &j;
+        match index {
+            Expr::Binary { op: BinaryOp::Add, lhs, rhs } => {
+                assert!(matches!(*lhs, Expr::Binary { op: BinaryOp::Mul, .. }));
+                assert!(matches!(*rhs, Expr::Var(id) if id == j.id));
+            }
+            other => panic!("unexpected expr: {other:?}"),
+        }
+
+        assert!(matches!(i.clone() + j.clone(), Expr::Binary { op: BinaryOp::Add, .. }));
+        assert!(matches!(-&i, Expr::Unary { op: UnaryOp::Neg, .. }));
+        assert!(matches!(Expr::int64(1) + &j, Expr::Binary { op: BinaryOp::Add, .. }));
+        assert!(matches!(2usize * Expr::int64(3), Expr::Binary { op: BinaryOp::Mul, .. }));
+        assert!(matches!(Expr::int64(1) + &Expr::int64(2), Expr::Binary { op: BinaryOp::Add, .. }));
+    }
+}

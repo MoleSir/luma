@@ -1,0 +1,18 @@
+[package]
+name = "luma-tvm"
+version = { workspace = true }
+edition = { workspace = true }
+repository = { workspace = true }
+description = "A tiny TVM-style tensor compiler: TE schedules lowered to TIR, interpreted or JIT-compiled"
+keywords = { workspace = true }
+license = { workspace = true }
+
+[dependencies]
+luma-tensor = { workspace = true }
+thiserror = { workspace = true }
+libloading = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+luma-cpu = { workspace = true }
+rand = { workspace = true }
