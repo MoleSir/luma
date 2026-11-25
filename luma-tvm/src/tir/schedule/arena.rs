@@ -1,11 +1,29 @@
-use std::collections::HashMap;
 use crate::tir;
 use crate::tir::{Buffer, BufferId, Expr, ForKind, IterVar, LoopRef, TirError, TirResult, Var, VarId};
+use std::collections::HashMap;
 
-pub type NodeId = usize;
+/// Arena node index.
+///
+/// Unlike the other ids this is not allocated from a global counter: it must
+/// equal the index of the node in the arena's table, so the arena creates it
+/// via [`NodeId::from_index`]. This is a schedule implementation detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub(crate) usize);
+
+impl NodeId {
+    pub(crate) fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+}
+
+impl std::fmt::Display for NodeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 #[derive(Clone, Debug)]
-pub struct For {
+pub struct ForStmt {
     pub kind: ForKind,
     pub var: Var,
     pub len: usize,
@@ -13,14 +31,14 @@ pub struct For {
 }
 
 #[derive(Clone, Debug)]
-pub struct BlockRealize {
+pub struct BlockStmt {
     pub iter_values: Vec<Expr>,
     pub predicate: Expr,
     pub block: Block,
 }
 
 #[derive(Clone, Debug)]
-pub struct BufferStore {
+pub struct StoreStmt {
     pub buffer: BufferId,
     pub indices: Vec<Expr>,
     pub value: Expr,
@@ -30,9 +48,9 @@ pub struct BufferStore {
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Seq(Vec<NodeId>),
-    For(For),
-    BlockRealize(BlockRealize),
-    BufferStore(BufferStore),
+    For(ForStmt),
+    Block(BlockStmt),
+    Store(StoreStmt),
     Evaluate(Expr),
 }
 
@@ -86,29 +104,29 @@ impl Graph {
         arena_to_tir(&mut nodes, id)
     }
 
-    /// 找到 Graph 中的 BlockRealize 中 block.name == name 的这个 Stmt 的 NodeId 
+    /// 找到 Graph 中的 BlockStmt 中 block.name == name 的这个 Stmt 的 NodeId
     pub fn find_block(&self, name: &str) -> TirResult<NodeId> {
         find_block(self, self.root, name).ok_or_else(|| TirError::BlockNotFound(name.to_string()))
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.get(id)?.as_ref()
+        self.nodes.get(id.0)?.as_ref()
     }
 
     pub(crate) fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        self.nodes.get_mut(id)?.as_mut()
+        self.nodes.get_mut(id.0)?.as_mut()
     }
 
     /// Allocate a detached node (`parent == None`).
     pub(crate) fn alloc(&mut self, stmt: Stmt) -> NodeId {
-        let id = self.nodes.len();
+        let id = NodeId::from_index(self.nodes.len());
         self.nodes.push(Some(Node { parent: None, stmt }));
         id
     }
 
     /// 将 id 从 nodes 数组删除
     pub(crate) fn tombstone(&mut self, id: NodeId) -> Option<Node> {
-        self.nodes.get_mut(id)?.take()
+        self.nodes.get_mut(id.0)?.take()
     }
 
     /// 收集 node 之前所有的 For 父结点
@@ -138,7 +156,7 @@ impl Graph {
         match &mut node.stmt {
             Stmt::Seq(ids) => children = ids.clone(),
             Stmt::For(for_) => children.push(for_.body),
-            Stmt::BlockRealize(br) => {
+            Stmt::Block(br) => {
                 br.iter_values = br.iter_values.iter().map(|expr| expr.substitute(map)).collect();
                 br.predicate = br.predicate.substitute(map);
                 children.push(br.block.body);
@@ -146,7 +164,7 @@ impl Graph {
                     children.push(init);
                 }
             }
-            Stmt::BufferStore(store) => {
+            Stmt::Store(store) => {
                 store.indices = store.indices.iter().map(|expr| expr.substitute(map)).collect();
                 store.value = store.value.substitute(map);
             }
@@ -185,17 +203,17 @@ impl Graph {
                         }
                         for_.body = new;
                     }
-                    Stmt::BlockRealize(br) => {
+                    Stmt::Block(br) => {
                         if br.block.body == old {
                             br.block.body = new;
                         } else if br.block.init == Some(old) {
                             br.block.init = Some(new);
                         } else {
-                            Err(TirError::MalformedIr(format!("node {old} is not a child of block realize {parent_id}")))?;
+                            Err(TirError::MalformedIr(format!("node {old} is not a child of block statement {parent_id}")))?;
                         }
                     }
                     // 不可能有 child node
-                    Stmt::BufferStore(_) | Stmt::Evaluate(_) => {
+                    Stmt::Store(_) | Stmt::Evaluate(_) => {
                         Err(TirError::MalformedIr(format!("node {parent_id} cannot have children")))?;
                     }
                 }
@@ -225,7 +243,8 @@ impl Graph {
 
 fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<Node>>) -> TirResult<NodeId> {
     // Reserve the id first so children can point back to it.
-    let id = nodes.len();
+    let index = nodes.len();
+    let id = NodeId::from_index(index);
     // 先占个位子
     nodes.push(None);
 
@@ -239,9 +258,9 @@ fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<
             // for stmt 的 body 递归，同时记录新 node 的 parent 是当前 node
             let body = tir_to_arena(*for_.body, Some(id), nodes)?;
             // 其他字段不变
-            Stmt::For(For { kind: for_.kind, var: for_.var, len: for_.len, body })
+            Stmt::For(ForStmt { kind: for_.kind, var: for_.var, len: for_.len, body })
         }
-        tir::Stmt::BlockRealize(br) => {
+        tir::Stmt::Block(br) => {
             // 先得到 block stmt 的 block 对象（其中有多个 stmt）
             let tir::Block { name, iter_vars, body, init, alloc_buffers } = *br.block;
             // 递归处理 block stmt 中的 body / init stmt
@@ -250,53 +269,51 @@ fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<
                 Some(init) => Some(tir_to_arena(*init, Some(id), nodes)?),
                 None => None,
             };
-            Stmt::BlockRealize(BlockRealize {
+            Stmt::Block(BlockStmt {
                 iter_values: br.iter_values,
                 predicate: br.predicate,
                 block: Block { name, iter_vars, body, init, alloc_buffers },
             })
         }
-        tir::Stmt::BufferStore(store) => {
+        tir::Stmt::Store(store) => {
             // Store 操作没有 stmt，直接复制所有字段
-            Stmt::BufferStore(BufferStore { buffer: store.buffer, indices: store.indices, value: store.value })
+            Stmt::Store(StoreStmt { buffer: store.buffer, indices: store.indices, value: store.value })
         }
         // eval 操作不变
         tir::Stmt::Evaluate(expr) => Stmt::Evaluate(expr),
     };
 
     // 将刚才占位的 nodes 赋值为一个 Node
-    nodes[id] = Some(Node { parent, stmt: flat });
+    nodes[index] = Some(Node { parent, stmt: flat });
     Ok(id)
 }
 
 fn arena_to_tir(nodes: &mut Vec<Option<Node>>, id: NodeId) -> TirResult<tir::Stmt> {
-    let node = nodes[id].take().expect("");
+    let node = nodes[id.0].take().expect("");
 
     match node.stmt {
         Stmt::Seq(children) => {
             Ok(tir::Stmt::Seq(children.into_iter().map(|child| arena_to_tir(nodes, child)).collect::<TirResult<Vec<_>>>()?))
         }
-        Stmt::For(for_) => Ok(tir::Stmt::For(tir::For {
+        Stmt::For(for_) => Ok(tir::Stmt::For(tir::ForStmt {
             kind: for_.kind,
             var: for_.var,
             len: for_.len,
             body: Box::new(arena_to_tir(nodes, for_.body)?),
         })),
-        Stmt::BlockRealize(br) => {
+        Stmt::Block(br) => {
             let Block { name, iter_vars, body, init, alloc_buffers } = br.block;
             let init = match init {
                 Some(init) => Some(Box::new(arena_to_tir(nodes, init)?)),
                 None => None,
             };
-            Ok(tir::Stmt::BlockRealize(tir::BlockRealize {
+            Ok(tir::Stmt::Block(tir::BlockStmt {
                 iter_values: br.iter_values,
                 predicate: br.predicate,
                 block: Box::new(tir::Block { name, iter_vars, body: Box::new(arena_to_tir(nodes, body)?), init, alloc_buffers }),
             }))
         }
-        Stmt::BufferStore(store) => {
-            Ok(tir::Stmt::BufferStore(tir::BufferStore { buffer: store.buffer, indices: store.indices, value: store.value }))
-        }
+        Stmt::Store(store) => Ok(tir::Stmt::Store(tir::StoreStmt { buffer: store.buffer, indices: store.indices, value: store.value })),
         Stmt::Evaluate(expr) => Ok(tir::Stmt::Evaluate(expr)),
     }
 }
@@ -304,7 +321,7 @@ fn arena_to_tir(nodes: &mut Vec<Option<Node>>, id: NodeId) -> TirResult<tir::Stm
 fn find_block(arena: &Graph, id: NodeId, name: &str) -> Option<NodeId> {
     let node = arena.node(id)?;
     match node.stmt() {
-        Stmt::BlockRealize(br) => {
+        Stmt::Block(br) => {
             if br.block.name == name {
                 return Some(id);
             }
@@ -312,6 +329,16 @@ fn find_block(arena: &Graph, id: NodeId, name: &str) -> Option<NodeId> {
         }
         Stmt::Seq(children) => children.iter().find_map(|child| find_block(arena, *child, name)),
         Stmt::For(for_) => find_block(arena, for_.body, name),
-        Stmt::BufferStore(_) | Stmt::Evaluate(_) => None,
+        Stmt::Store(_) | Stmt::Evaluate(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NodeId;
+
+    #[test]
+    fn node_id_is_an_arena_index() {
+        assert_eq!(NodeId::from_index(3).to_string(), "3");
     }
 }

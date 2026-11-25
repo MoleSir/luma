@@ -1,4 +1,4 @@
-use crate::tir::{BinaryOp, CmpOp, DataType, Expr, UnaryOp, Var, VarId};
+use crate::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, UnaryOp, Var, VarId};
 use std::{
     collections::HashMap,
     ops::{Add, Div, Mul, Neg, Sub},
@@ -355,15 +355,98 @@ impl Expr {
         Expr::Cast { dtype, value: Box::new(self) }
     }
 
+    pub fn load(buffer: &Buffer, indices: impl IntoIterator<Item = impl Into<Expr>>) -> Expr {
+        buffer.load(indices)
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(self, rhs: impl Into<Expr>) -> Expr {
+        self + rhs.into()
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn sub(self, rhs: impl Into<Expr>) -> Expr {
+        self - rhs.into()
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn mul(self, rhs: impl Into<Expr>) -> Expr {
+        self * rhs.into()
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn div(self, rhs: impl Into<Expr>) -> Expr {
+        self / rhs.into()
+    }
+
+    pub fn floordiv(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::FloorDiv, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn floormod(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::Mod, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn min(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::Min, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn max(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::Max, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn lt(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Lt, self, rhs)
+    }
+
+    pub fn le(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Le, self, rhs)
+    }
+
+    pub fn gt(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Gt, self, rhs)
+    }
+
+    pub fn ge(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Ge, self, rhs)
+    }
+
+    /// Named `equal` to avoid confusing this expression constructor with
+    /// `PartialEq::eq` (which is structural equality).
+    pub fn equal(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Eq, self, rhs)
+    }
+
+    pub fn not_equal(self, rhs: impl Into<Expr>) -> Expr {
+        cmp(CmpOp::Ne, self, rhs)
+    }
+
+    pub fn and(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::And, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn or(self, rhs: impl Into<Expr>) -> Expr {
+        Expr::Binary { op: BinaryOp::Or, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn not(self) -> Expr {
+        Expr::Unary { op: UnaryOp::Not, value: Box::new(self) }
+    }
+
+    pub fn select(self, true_value: impl Into<Expr>, false_value: impl Into<Expr>) -> Expr {
+        Expr::Select { cond: Box::new(self), true_value: Box::new(true_value.into()), false_value: Box::new(false_value.into()) }
+    }
+
     /// 将 self 中可能存在的 Var 根据 map 进行替换
     /// 例如 Add(Var(var1), Var(var2))，map 中 { var1: expr1, var2: expr2 } => Add(expr1, expr2)
     pub fn substitute(&self, map: &HashMap<VarId, Expr>) -> Self {
         match self {
             Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) => self.clone(),
             Expr::Var(id) => map.get(id).cloned().unwrap_or_else(|| self.clone()),
-            Expr::BufferLoad { buffer, dtype, indices } => {
+            Expr::BufferLoad { buffer, indices } => {
                 let indices = indices.iter().map(|index| index.substitute(map)).collect();
-                Expr::BufferLoad { buffer: *buffer, dtype: *dtype, indices }
+                Expr::BufferLoad { buffer: *buffer, indices }
             }
             Expr::Binary { op, lhs, rhs } => {
                 let lhs = lhs.substitute(map);
@@ -372,8 +455,6 @@ impl Expr {
             }
             Expr::Unary { op, value } => Expr::Unary { op: *op, value: Box::new(value.substitute(map)) },
             Expr::Cmp { op, lhs, rhs } => Expr::Cmp { op: *op, lhs: Box::new(lhs.substitute(map)), rhs: Box::new(rhs.substitute(map)) },
-            Expr::And(lhs, rhs) => Expr::And(Box::new(lhs.substitute(map)), Box::new(rhs.substitute(map))),
-            Expr::Or(lhs, rhs) => Expr::Or(Box::new(lhs.substitute(map)), Box::new(rhs.substitute(map))),
             Expr::Select { cond, true_value, false_value } => Expr::Select {
                 cond: Box::new(cond.substitute(map)),
                 true_value: Box::new(true_value.substitute(map)),
@@ -418,11 +499,11 @@ pub fn ne(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
 }
 
 pub fn and(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
-    Expr::And(Box::new(lhs.into()), Box::new(rhs.into()))
+    Expr::Binary { op: BinaryOp::And, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
 }
 
 pub fn or(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
-    Expr::Or(Box::new(lhs.into()), Box::new(rhs.into()))
+    Expr::Binary { op: BinaryOp::Or, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
 }
 
 pub fn not(value: impl Into<Expr>) -> Expr {
@@ -468,6 +549,26 @@ mod tests {
         assert_eq!(Expr::int(DataType::Int32, 3), Expr::IntImm { dtype: DataType::Int32, value: 3 });
         assert_eq!(Expr::float(DataType::Float32, 0.5), Expr::FloatImm { dtype: DataType::Float32, value: 0.5 });
         assert_eq!(Expr::from(32usize), Expr::IntImm { dtype: DataType::Int64, value: 32 });
+    }
+
+    #[test]
+    fn convenience_constructors() {
+        let buffer = crate::tir::Buffer::new("B", [4], DataType::Float32);
+        let i = Var::int64("i");
+        let load = Expr::load(&buffer, [&i]);
+        assert!(matches!(load, Expr::BufferLoad { .. }));
+
+        let sum = load.add(1.0f32).mul(2.0f32);
+        assert!(matches!(sum, Expr::Binary { op: BinaryOp::Mul, .. }));
+
+        let cmp = Expr::int64(1).lt(Expr::int64(2));
+        assert!(matches!(cmp, Expr::Cmp { op: CmpOp::Lt, .. }));
+
+        let logic = cmp.and(Expr::boolean(true));
+        assert!(matches!(logic, Expr::Binary { op: BinaryOp::And, .. }));
+
+        let selected = Expr::boolean(true).select(1.0f32, 2.0f32);
+        assert!(matches!(selected, Expr::Select { .. }));
     }
 
     #[test]

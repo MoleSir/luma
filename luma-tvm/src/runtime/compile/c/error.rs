@@ -13,25 +13,25 @@ pub enum CCompileError {
 
     #[error("buffer {0:?} is not registered")]
     UnknownBuffer(BufferId),
-    
+
     #[error("buffer {0:?} is referenced but not declared (not a param or block alloc_buffer)")]
     UndeclaredBuffer(BufferId),
-    
+
     #[error("function name `{0}` collides with a generated helper function")]
     ReservedSymbol(String),
-    
+
     #[error("variable {0:?} is not bound")]
     UnknownVar(VarId),
-    
+
     #[error("index count mismatch for buffer `{buffer}`: expected {expected}, got {got}")]
     IndexCountMismatch { buffer: String, expected: usize, got: usize },
-    
+
     #[error("buffer `{0}` is too large to linearize")]
     BufferTooLarge(String),
-    
+
     #[error("unsupported: {0}")]
     Unsupported(String),
-    
+
     #[error("malformed IR: {0}")]
     MalformedIr(String),
 

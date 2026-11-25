@@ -16,7 +16,7 @@ impl Schedule {
         self.verify_node(self.graph.root, None, &mut seen, &mut block_names, &mut scope)?;
 
         for (id, node) in self.graph.nodes.iter().enumerate() {
-            if node.is_some() && !seen.contains(&id) {
+            if node.is_some() && !seen.contains(&NodeId::from_index(id)) {
                 return Err(TirError::MalformedIr(format!("node {id} is unreachable")));
             }
         }
@@ -53,7 +53,7 @@ impl Schedule {
                 self.verify_node(for_.body, Some(id), seen, block_names, scope)?;
                 scope.remove(&for_.var.id);
             }
-            arena::Stmt::BlockRealize(br) => {
+            arena::Stmt::Block(br) => {
                 if !block_names.insert(br.block.name.clone()) {
                     return Err(TirError::DuplicateBlockName(br.block.name.clone()));
                 }
@@ -85,7 +85,7 @@ impl Schedule {
                     scope.remove(&var);
                 }
             }
-            arena::Stmt::BufferStore(store) => {
+            arena::Stmt::Store(store) => {
                 for index in &store.indices {
                     self.check_expr_scope(index, scope)?;
                 }
@@ -116,7 +116,7 @@ impl Schedule {
                     Self::collect_free_vars(index, out);
                 }
             }
-            Expr::Binary { lhs, rhs, .. } | Expr::And(lhs, rhs) | Expr::Or(lhs, rhs) => {
+            Expr::Binary { lhs, rhs, .. } => {
                 Self::collect_free_vars(lhs, out);
                 Self::collect_free_vars(rhs, out);
             }
@@ -149,8 +149,8 @@ impl Schedule {
                 true
             }
             arena::Stmt::For(for_) => self.is_predicable(for_.body)?,
-            arena::Stmt::BlockRealize(_) => true,
-            arena::Stmt::BufferStore(_) | arena::Stmt::Evaluate(_) => false,
+            arena::Stmt::Block(_) => true,
+            arena::Stmt::Store(_) | arena::Stmt::Evaluate(_) => false,
         })
     }
 
@@ -161,13 +161,13 @@ impl Schedule {
             match &mut node.stmt {
                 arena::Stmt::Seq(ids) => children = ids.clone(),
                 arena::Stmt::For(for_) => children.push(for_.body),
-                arena::Stmt::BlockRealize(br) => {
+                arena::Stmt::Block(br) => {
                     br.predicate = match &br.predicate {
                         Expr::BoolImm(true) => cond.clone(),
                         predicate => expr::and(predicate.clone(), cond.clone()),
                     };
                 }
-                arena::Stmt::BufferStore(_) | arena::Stmt::Evaluate(_) => {
+                arena::Stmt::Store(_) | arena::Stmt::Evaluate(_) => {
                     return Err(TirError::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
                 }
             }

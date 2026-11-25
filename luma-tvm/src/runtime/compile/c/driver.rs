@@ -1,10 +1,10 @@
+use super::error::{CCompileError, CCompileResult};
+use super::lower::{GenerateC, generate_c};
+use crate::tir::PrimFunc;
 use std::ffi::c_void;
 use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Command;
-use super::lower::{GenerateC, generate_c};
-use super::error::{CCompileError, CCompileResult};
-use crate::tir::PrimFunc;
 
 /// The signature of a generated kernel: `void kernel(void** args)`.
 pub type KernelFn = unsafe extern "C" fn(*mut *mut c_void);

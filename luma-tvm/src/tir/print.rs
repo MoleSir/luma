@@ -46,7 +46,7 @@ impl Printer {
                 self.var_names.entry(for_.var.id).or_insert_with(|| for_.var.name.clone());
                 self.collect_stmt(&for_.body);
             }
-            Stmt::BlockRealize(br) => {
+            Stmt::Block(br) => {
                 let block = &br.block;
                 for iter in &block.iter_vars {
                     self.var_names.entry(iter.var.id).or_insert_with(|| iter.var.name.clone());
@@ -59,7 +59,7 @@ impl Printer {
                     self.collect_stmt(init);
                 }
             }
-            Stmt::BufferStore(store) => {
+            Stmt::Store(store) => {
                 self.buffer_names.entry(store.buffer).or_insert_with(|| format!("buf{}", store.buffer.0));
             }
             Stmt::Evaluate(_) => {}
@@ -97,6 +97,8 @@ impl Printer {
                 BinaryOp::Mod => (self.binary(lhs, rhs, PREC_MUL, PREC_MUL + 1, "%"), PREC_MUL),
                 BinaryOp::Max => (format!("T.max({}, {})", self.expr_at(lhs, 0), self.expr_at(rhs, 0)), PREC_ATOM),
                 BinaryOp::Min => (format!("T.min({}, {})", self.expr_at(lhs, 0), self.expr_at(rhs, 0)), PREC_ATOM),
+                BinaryOp::And => (self.binary(lhs, rhs, PREC_AND, PREC_AND + 1, "and"), PREC_AND),
+                BinaryOp::Or => (self.binary(lhs, rhs, PREC_OR, PREC_OR + 1, "or"), PREC_OR),
             },
             Expr::Unary { op, value } => match op {
                 UnaryOp::Neg => (format!("-{}", self.expr_at(value, PREC_NEG)), PREC_NEG),
@@ -113,8 +115,6 @@ impl Printer {
                 };
                 (format!("{} {} {}", self.expr_at(lhs, PREC_CMP + 1), op, self.expr_at(rhs, PREC_CMP + 1)), PREC_CMP)
             }
-            Expr::And(lhs, rhs) => (self.binary(lhs, rhs, PREC_AND, PREC_AND + 1, "and"), PREC_AND),
-            Expr::Or(lhs, rhs) => (self.binary(lhs, rhs, PREC_OR, PREC_OR + 1, "or"), PREC_OR),
             Expr::Select { cond, true_value, false_value } => (
                 format!("T.if_then_else({}, {}, {})", self.expr_at(cond, 0), self.expr_at(true_value, 0), self.expr_at(false_value, 0)),
                 PREC_ATOM,
@@ -169,7 +169,7 @@ impl Printer {
 
                 self.write_stmt(&for_.body, indent + 1, out);
             }
-            Stmt::BlockRealize(br) => {
+            Stmt::Block(br) => {
                 let block = &br.block;
                 out.push_str(&pad);
                 out.push_str(&format!("with T.block(\"{}\"):\n", block.name));
@@ -202,7 +202,7 @@ impl Printer {
                 }
                 self.write_stmt(&block.body, inner, out);
             }
-            Stmt::BufferStore(store) => {
+            Stmt::Store(store) => {
                 let indices = store.indices.iter().map(|index| self.expr(index)).collect::<Vec<_>>().join(", ");
                 out.push_str(&format!("{}{}[{}] = {}\n", pad, self.buffer_name(store.buffer), indices, self.expr(&store.value)));
             }

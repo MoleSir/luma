@@ -2,6 +2,7 @@ pub mod buffer;
 pub mod expr;
 pub mod stmt;
 pub mod var;
+use crate::id::define_id;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -9,11 +10,8 @@ use std::fmt;
 // Identifiers and scalar types
 // =============================================================================
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct VarId(pub u64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BufferId(pub u64);
+define_id!(VarId);
+define_id!(BufferId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DataType {
@@ -81,6 +79,8 @@ pub enum BinaryOp {
     Mod,
     Max,
     Min,
+    And,
+    Or,
 }
 
 /// Shared by TIR and TE expressions.
@@ -96,12 +96,10 @@ pub enum Expr {
     FloatImm { dtype: DataType, value: f64 },
     BoolImm(bool),
     Var(VarId),
-    BufferLoad { buffer: BufferId, dtype: DataType, indices: Vec<Expr> },
+    BufferLoad { buffer: BufferId, indices: Vec<Expr> },
     Binary { op: BinaryOp, lhs: Box<Expr>, rhs: Box<Expr> },
     Unary { op: UnaryOp, value: Box<Expr> },
     Cmp { op: CmpOp, lhs: Box<Expr>, rhs: Box<Expr> },
-    And(Box<Expr>, Box<Expr>),
-    Or(Box<Expr>, Box<Expr>),
     Select { cond: Box<Expr>, true_value: Box<Expr>, false_value: Box<Expr> },
     Cast { dtype: DataType, value: Box<Expr> },
 }
@@ -157,7 +155,7 @@ pub enum ForKind {
 
 // A loop in the executable loop nest.
 #[derive(Clone, Debug, PartialEq)]
-pub struct For {
+pub struct ForStmt {
     pub kind: ForKind,
     pub var: Var,
     pub len: usize,
@@ -169,7 +167,7 @@ pub struct For {
 // `iter_values[n]` supplies the value for `block.iter_vars[n]`.
 // Example: [i, j, k] maps the Block axes [vi, vj, vk].
 #[derive(Clone, Debug, PartialEq)]
-pub struct BlockRealize {
+pub struct BlockStmt {
     pub iter_values: Vec<Expr>,
     pub predicate: Expr,
     pub block: Box<Block>,
@@ -177,7 +175,7 @@ pub struct BlockRealize {
 
 // A write to a buffer, e.g. Y[vi, vj] = expression.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BufferStore {
+pub struct StoreStmt {
     pub buffer: BufferId,
     pub indices: Vec<Expr>,
     pub value: Expr,
@@ -187,9 +185,9 @@ pub struct BufferStore {
 pub enum Stmt {
     // A sequence of statements.
     Seq(Vec<Stmt>),
-    For(For),
-    BlockRealize(BlockRealize),
-    BufferStore(BufferStore),
+    For(ForStmt),
+    Block(BlockStmt),
+    Store(StoreStmt),
     // A standalone expression statement, if needed.
     Evaluate(Expr),
 }
@@ -237,4 +235,20 @@ pub struct PrimFunc {
 
     pub attrs: HashMap<String, AttrValue>,
     pub body: Stmt,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferId, VarId};
+
+    #[test]
+    fn ids_are_unique_and_display_their_value() {
+        let first = VarId::new();
+        let second = VarId::new();
+        assert_ne!(first, second);
+        assert_eq!(first.to_string(), first.0.to_string());
+        assert_eq!(first, first.clone());
+
+        assert_ne!(BufferId::new(), BufferId::new());
+    }
 }

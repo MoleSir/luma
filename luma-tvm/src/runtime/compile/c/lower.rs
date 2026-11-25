@@ -1,9 +1,9 @@
+use super::error::{CCompileError, CCompileResult};
 use crate::tir::{
-    AttrValue, BinaryOp, BlockRealize, Buffer, BufferId, CmpOp, DataType, Expr, For, ForKind, IterType, PrimFunc, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, ForKind, ForStmt, IterType, PrimFunc, Stmt, UnaryOp, VarId,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use super::error::{CCompileError, CCompileResult};
 
 #[derive(Clone, Debug)]
 pub struct GenerateC {
@@ -168,8 +168,8 @@ impl<'a> Printer<'a> {
                 }
             }
             Stmt::For(for_) => self.emit_for(for_)?,
-            Stmt::BlockRealize(br) => self.emit_block_realize(br)?,
-            Stmt::BufferStore(store) => {
+            Stmt::Block(br) => self.emit_block_stmt(br)?,
+            Stmt::Store(store) => {
                 let info = self.buffers.get(&store.buffer).cloned().ok_or(CCompileError::UnknownBuffer(store.buffer))?;
                 let index = self.linear_index(&info, &store.indices)?;
                 let value = self.expr(&store.value)?;
@@ -183,7 +183,7 @@ impl<'a> Printer<'a> {
         Ok(())
     }
 
-    fn emit_for(&mut self, for_: &For) -> CCompileResult<()> {
+    fn emit_for(&mut self, for_: &ForStmt) -> CCompileResult<()> {
         match for_.kind {
             ForKind::Parallel => {
                 self.needs_parallel = true;
@@ -217,7 +217,7 @@ impl<'a> Printer<'a> {
         Ok(())
     }
 
-    fn emit_block_realize(&mut self, br: &BlockRealize) -> CCompileResult<()> {
+    fn emit_block_stmt(&mut self, br: &BlockStmt) -> CCompileResult<()> {
         self.line("{");
         self.indent += 1;
 
@@ -275,7 +275,9 @@ impl<'a> Printer<'a> {
                             conditions.push(format!("{} == 0", c_var_name(*id)));
                         }
                         _ => {
-                            return Err(CCompileError::Unsupported("init requires each reduce axis to map directly to a loop var".to_string()));
+                            return Err(CCompileError::Unsupported(
+                                "init requires each reduce axis to map directly to a loop var".to_string(),
+                            ));
                         }
                     }
                 }
@@ -356,6 +358,8 @@ impl<'a> Printer<'a> {
                     BinaryOp::Mod => Ok(format!("tir_floormod({lhs}, {rhs})")),
                     BinaryOp::Max => Ok(format!("(({lhs}) > ({rhs}) ? ({lhs}) : ({rhs}))")),
                     BinaryOp::Min => Ok(format!("(({lhs}) < ({rhs}) ? ({lhs}) : ({rhs}))")),
+                    BinaryOp::And => Ok(format!("({lhs} && {rhs})")),
+                    BinaryOp::Or => Ok(format!("({lhs} || {rhs})")),
                 }
             }
             Expr::Unary { op, value } => {
@@ -376,8 +380,6 @@ impl<'a> Printer<'a> {
                 };
                 Ok(format!("({} {} {})", self.expr(lhs)?, op, self.expr(rhs)?))
             }
-            Expr::And(lhs, rhs) => Ok(format!("({} && {})", self.expr(lhs)?, self.expr(rhs)?)),
-            Expr::Or(lhs, rhs) => Ok(format!("({} || {})", self.expr(lhs)?, self.expr(rhs)?)),
             Expr::Select { cond, true_value, false_value } => {
                 Ok(format!("(({}) ? ({}) : ({}))", self.expr(cond)?, self.expr(true_value)?, self.expr(false_value)?))
             }
@@ -471,8 +473,8 @@ fn dtype_size(dtype: DataType) -> CCompileResult<usize> {
     }
 }
 
-/// Reject `BufferLoad`/`BufferStore` references to buffers that are neither a
-/// function parameter nor declared in a `BlockRealize::alloc_buffers`. Without
+/// Reject `BufferLoad`/`StoreStmt` references to buffers that are neither a
+/// function parameter nor declared in a `BlockStmt::alloc_buffers`. Without
 /// this check the generated C would refer to an undeclared identifier.
 fn check_declared_buffers(func: &PrimFunc) -> CCompileResult<()> {
     let mut declared = HashSet::new();
@@ -493,7 +495,7 @@ fn collect_alloc_buffers(stmt: &Stmt, declared: &mut HashSet<BufferId>) {
             }
         }
         Stmt::For(for_) => collect_alloc_buffers(&for_.body, declared),
-        Stmt::BlockRealize(br) => {
+        Stmt::Block(br) => {
             for buffer in &br.block.alloc_buffers {
                 declared.insert(buffer.id);
             }
@@ -502,7 +504,7 @@ fn collect_alloc_buffers(stmt: &Stmt, declared: &mut HashSet<BufferId>) {
                 collect_alloc_buffers(init, declared);
             }
         }
-        Stmt::BufferStore(_) | Stmt::Evaluate(_) => {}
+        Stmt::Store(_) | Stmt::Evaluate(_) => {}
     }
 }
 
@@ -514,7 +516,7 @@ fn check_stmt_buffers(stmt: &Stmt, declared: &HashSet<BufferId>) -> CCompileResu
             }
         }
         Stmt::For(for_) => check_stmt_buffers(&for_.body, declared)?,
-        Stmt::BlockRealize(br) => {
+        Stmt::Block(br) => {
             for value in &br.iter_values {
                 check_expr_buffers(value, declared)?;
             }
@@ -524,7 +526,7 @@ fn check_stmt_buffers(stmt: &Stmt, declared: &HashSet<BufferId>) -> CCompileResu
                 check_stmt_buffers(init, declared)?;
             }
         }
-        Stmt::BufferStore(store) => {
+        Stmt::Store(store) => {
             if !declared.contains(&store.buffer) {
                 return Err(CCompileError::UndeclaredBuffer(store.buffer));
             }
@@ -549,7 +551,7 @@ fn check_expr_buffers(expr: &Expr, declared: &HashSet<BufferId>) -> CCompileResu
                 check_expr_buffers(index, declared)?;
             }
         }
-        Expr::Binary { lhs, rhs, .. } | Expr::Cmp { lhs, rhs, .. } | Expr::And(lhs, rhs) | Expr::Or(lhs, rhs) => {
+        Expr::Binary { lhs, rhs, .. } | Expr::Cmp { lhs, rhs, .. } => {
             check_expr_buffers(lhs, declared)?;
             check_expr_buffers(rhs, declared)?;
         }
@@ -698,7 +700,8 @@ mod tests {
     fn rejects_loop_extent_larger_than_i64() {
         let mut func_builder = PrimFuncBuilder::new("main");
         let a = func_builder.param("A", [1], DataType::Float32);
-        let body = Stmt::For(For { kind: ForKind::Serial, var: Var::int64("i"), len: usize::MAX, body: Box::new(a.store([0i64], 0.0f32)) });
+        let body =
+            Stmt::For(ForStmt { kind: ForKind::Serial, var: Var::int64("i"), len: usize::MAX, body: Box::new(a.store([0i64], 0.0f32)) });
         let func = func_builder.finish(body);
         assert!(matches!(generate_c(&func), Err(CCompileError::BufferTooLarge(_))));
     }

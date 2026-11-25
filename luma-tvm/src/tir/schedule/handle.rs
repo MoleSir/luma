@@ -1,10 +1,10 @@
 use crate::tir::{Var, schedule::arena};
 use std::hash::{Hash, Hasher};
 
-/// Handle to an `arena::Stmt::BlockRealize` node.
+/// Handle to an `arena::Stmt::Block` node.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockRef {
-    /// 指向 graph.nodes 中的位置（一定是一个 Block Stmt）
+    /// 指向 graph.nodes 中的位置（一定是一个 BlockStmt）
     pub(super) id: arena::NodeId,
     /// block 的名称
     pub(super) name: String,
@@ -24,10 +24,10 @@ impl BlockRef {
     }
 }
 
-/// Handle to an `arena::Stmt::For` node. Identity is the arena node id.
+/// Handle to an `arena::Stmt::For` node (`ForStmt`). Identity is the arena node id.
 #[derive(Clone, Debug)]
 pub struct LoopRef {
-    /// 指向 graph.nodes 中的位置（一定是一个 Block Stmt）
+    /// 指向 graph.nodes 中的位置（一定是一个 ForStmt）
     pub(super) id: arena::NodeId,
     /// 循环变量
     pub(super) var: Var,

@@ -1,11 +1,11 @@
 use super::{TeError, TeResult};
+use crate::id::define_id;
 use crate::tir::{BinaryOp, CmpOp, DataType, IterVar, UnaryOp, Var, VarId};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReduceKind {
@@ -24,95 +24,69 @@ pub enum TeExpr {
     Binary { op: BinaryOp, lhs: Box<TeExpr>, rhs: Box<TeExpr> },
     Unary { op: UnaryOp, value: Box<TeExpr> },
     Cmp { op: CmpOp, lhs: Box<TeExpr>, rhs: Box<TeExpr> },
-    And(Box<TeExpr>, Box<TeExpr>),
-    Or(Box<TeExpr>, Box<TeExpr>),
     Select { cond: Box<TeExpr>, true_value: Box<TeExpr>, false_value: Box<TeExpr> },
     Cast { dtype: DataType, value: Box<TeExpr> },
     Reduce { kind: ReduceKind, value: Box<TeExpr>, axis: IterVar },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TensorId(pub u64);
-
-static NEXT_TENSOR_ID: AtomicU64 = AtomicU64::new(0);
-
-impl TensorId {
-    pub fn new() -> Self {
-        TensorId(NEXT_TENSOR_ID.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-impl Default for TensorId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+define_id!(TensorId);
 
 #[derive(Clone)]
 pub struct Tensor {
-    /// Te 层次的 Tensor 只是一张不可变的图，表示这个 Tensor 如何得到（计算/输入）
-    pub(crate) op: Rc<TensorOp>,
+    /// TE 层次的 Tensor 是一张不可变图的句柄；`Rc` 让 clone 只是一次引用计数，
+    /// 同时打破 `ComputeOp.body -> TeExpr::Load -> Tensor` 的递归类型。
+    pub(crate) node: Rc<TensorNode>,
 }
 
-pub enum TensorOp {
-    /// 由输入得到的 Tensor
-    Placeholder(Placeholder),
-    /// 由计算得到的 Tensor
-    Compute(Compute),
-}
-
-pub struct Placeholder {
+pub(crate) struct TensorNode {
     pub(crate) id: TensorId,
     pub(crate) name: String,
     pub(crate) shape: Vec<usize>,
+    pub(crate) op: TensorOp,
+}
+
+pub(crate) enum TensorOp {
+    /// 由输入得到的 Tensor
+    Placeholder(PlaceholderOp),
+    /// 由计算得到的 Tensor
+    Compute(ComputeOp),
+}
+
+pub(crate) struct PlaceholderOp {
     pub(crate) dtype: DataType,
 }
 
-pub struct Compute {
-    pub(crate) id: TensorId,
-    pub(crate) name: String,
-    pub(crate) shape: Vec<usize>,
+pub(crate) struct ComputeOp {
     pub(crate) spatial_axes: Vec<IterVar>, // var 来自 compute 闭包的 &[Var]
     pub(crate) body: TeExpr,
 }
 
-impl Placeholder {
-    pub fn new(name: impl Into<String>, shape: impl Into<Vec<usize>>, dtype: DataType) -> Self {
-        Self { id: TensorId::new(), name: name.into(), shape: shape.into(), dtype }
-    }
-}
-
 impl Tensor {
     pub fn id(&self) -> TensorId {
-        match &*self.op {
-            TensorOp::Placeholder(placeholder) => placeholder.id,
-            TensorOp::Compute(compute) => compute.id,
-        }
+        self.node.id
     }
 
     pub fn name(&self) -> &str {
-        match &*self.op {
-            TensorOp::Placeholder(placeholder) => &placeholder.name,
-            TensorOp::Compute(compute) => &compute.name,
-        }
+        &self.node.name
     }
 
     pub fn shape(&self) -> &[usize] {
-        match &*self.op {
-            TensorOp::Placeholder(placeholder) => &placeholder.shape,
-            TensorOp::Compute(compute) => &compute.shape,
-        }
+        &self.node.shape
     }
 
     pub fn dtype(&self) -> TeResult<DataType> {
-        match &*self.op {
-            TensorOp::Placeholder(placeholder) => Ok(placeholder.dtype),
-            TensorOp::Compute(compute) => compute.body.dtype(),
+        match &self.node.op {
+            TensorOp::Placeholder(op) => Ok(op.dtype),
+            TensorOp::Compute(op) => op.body.dtype(),
         }
     }
 
     pub fn at(&self, indices: impl IntoIterator<Item = impl Into<TeExpr>>) -> TeExpr {
         TeExpr::Load { tensor: self.clone(), indices: indices.into_iter().map(Into::into).collect() }
+    }
+
+    pub(crate) fn op(&self) -> &TensorOp {
+        &self.node.op
     }
 }
 
@@ -149,6 +123,23 @@ impl TeExpr {
         TeExpr::Binary { op: BinaryOp::Min, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
     }
 
+    pub fn and(self, rhs: impl Into<TeExpr>) -> TeExpr {
+        TeExpr::Binary { op: BinaryOp::And, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    pub fn or(self, rhs: impl Into<TeExpr>) -> TeExpr {
+        TeExpr::Binary { op: BinaryOp::Or, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn not(self) -> TeExpr {
+        TeExpr::Unary { op: UnaryOp::Not, value: Box::new(self) }
+    }
+
+    pub fn select(self, true_value: impl Into<TeExpr>, false_value: impl Into<TeExpr>) -> TeExpr {
+        TeExpr::Select { cond: Box::new(self), true_value: Box::new(true_value.into()), false_value: Box::new(false_value.into()) }
+    }
+
     pub fn collect_inputs(&self) -> Vec<Tensor> {
         let mut inputs = Vec::new();
         let mut seen = HashSet::new();
@@ -167,7 +158,7 @@ impl TeExpr {
                     index.collect_inputs_into(inputs, seen);
                 }
             }
-            TeExpr::Binary { lhs, rhs, .. } | TeExpr::And(lhs, rhs) | TeExpr::Or(lhs, rhs) => {
+            TeExpr::Binary { lhs, rhs, .. } => {
                 lhs.collect_inputs_into(inputs, seen);
                 rhs.collect_inputs_into(inputs, seen);
             }
@@ -203,7 +194,7 @@ impl TeExpr {
                     index.collect_reduce_axes_into(axes, seen);
                 }
             }
-            TeExpr::Binary { lhs, rhs, .. } | TeExpr::And(lhs, rhs) | TeExpr::Or(lhs, rhs) => {
+            TeExpr::Binary { lhs, rhs, .. } => {
                 lhs.collect_reduce_axes_into(axes, seen);
                 rhs.collect_reduce_axes_into(axes, seen);
             }
@@ -235,9 +226,12 @@ impl TeExpr {
             TeExpr::BoolImm(_) => Ok(DataType::Bool),
             TeExpr::Var(_) => Ok(DataType::Int64),
             TeExpr::Load { tensor, .. } => tensor.dtype(),
-            TeExpr::Binary { lhs, rhs, .. } => promote_dtype(lhs.dtype()?, rhs.dtype()?),
+            TeExpr::Binary { op, lhs, rhs } => match op {
+                BinaryOp::And | BinaryOp::Or => Ok(DataType::Bool),
+                _ => promote_dtype(lhs.dtype()?, rhs.dtype()?),
+            },
             TeExpr::Unary { op: UnaryOp::Neg, value } => value.dtype(),
-            TeExpr::Unary { op: UnaryOp::Not, .. } | TeExpr::Cmp { .. } | TeExpr::And(..) | TeExpr::Or(..) => Ok(DataType::Bool),
+            TeExpr::Unary { op: UnaryOp::Not, .. } | TeExpr::Cmp { .. } => Ok(DataType::Bool),
             TeExpr::Select { true_value, false_value, .. } => promote_dtype(true_value.dtype()?, false_value.dtype()?),
             TeExpr::Cast { dtype, .. } => Ok(*dtype),
             TeExpr::Reduce { value, .. } => value.dtype(),
@@ -437,11 +431,11 @@ pub fn ne(lhs: impl Into<TeExpr>, rhs: impl Into<TeExpr>) -> TeExpr {
 }
 
 pub fn and(lhs: impl Into<TeExpr>, rhs: impl Into<TeExpr>) -> TeExpr {
-    TeExpr::And(Box::new(lhs.into()), Box::new(rhs.into()))
+    TeExpr::Binary { op: BinaryOp::And, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
 }
 
 pub fn or(lhs: impl Into<TeExpr>, rhs: impl Into<TeExpr>) -> TeExpr {
-    TeExpr::Or(Box::new(lhs.into()), Box::new(rhs.into()))
+    TeExpr::Binary { op: BinaryOp::Or, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
 }
 
 pub fn not(value: impl Into<TeExpr>) -> TeExpr {

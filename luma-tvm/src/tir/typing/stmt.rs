@@ -1,4 +1,4 @@
-use crate::tir::{Block, BlockRealize, Buffer, BufferId, Expr, For, ForKind, Stmt, Var};
+use crate::tir::{Block, BlockStmt, Buffer, BufferId, Expr, ForKind, ForStmt, Stmt, Var};
 use std::collections::{HashMap, HashSet};
 
 impl Stmt {
@@ -9,8 +9,8 @@ impl Stmt {
         buffers
     }
 
-    /// All buffers written by a `BufferStore` in this statement, including
-    /// `BlockRealize` bodies and their `init` sections.
+    /// All buffers written by a `StoreStmt` in this statement, including
+    /// `BlockStmt` bodies and their `init` sections.
     pub fn written_buffers(&self) -> HashSet<BufferId> {
         let mut written = HashSet::new();
         collect_written(self, &mut written);
@@ -36,7 +36,7 @@ pub fn evaluate(expr: impl Into<Expr>) -> Stmt {
 }
 
 pub fn for_kind(kind: ForKind, var: Var, len: usize, body: Stmt) -> Stmt {
-    Stmt::For(For { kind, var, len, body: Box::new(body) })
+    Stmt::For(ForStmt { kind, var, len, body: Box::new(body) })
 }
 
 pub fn for_range(var: Var, len: usize, body: Stmt) -> Stmt {
@@ -51,7 +51,7 @@ fn collect_buffers(stmt: &Stmt, buffers: &mut HashMap<BufferId, Buffer>) {
             }
         }
         Stmt::For(for_) => collect_buffers(&for_.body, buffers),
-        Stmt::BlockRealize(BlockRealize { block, .. }) => {
+        Stmt::Block(BlockStmt { block, .. }) => {
             for buffer in &block.alloc_buffers {
                 buffers.entry(buffer.id).or_insert_with(|| buffer.clone());
             }
@@ -60,7 +60,7 @@ fn collect_buffers(stmt: &Stmt, buffers: &mut HashMap<BufferId, Buffer>) {
                 collect_buffers(init, buffers);
             }
         }
-        Stmt::BufferStore(_) | Stmt::Evaluate(_) => {}
+        Stmt::Store(_) | Stmt::Evaluate(_) => {}
     }
 }
 
@@ -72,14 +72,14 @@ fn collect_blocks<'a>(stmt: &'a Stmt, blocks: &mut Vec<&'a Block>) {
             }
         }
         Stmt::For(for_) => collect_blocks(&for_.body, blocks),
-        Stmt::BlockRealize(BlockRealize { block, .. }) => {
+        Stmt::Block(BlockStmt { block, .. }) => {
             blocks.push(block);
             collect_blocks(&block.body, blocks);
             if let Some(init) = &block.init {
                 collect_blocks(init, blocks);
             }
         }
-        Stmt::BufferStore(_) | Stmt::Evaluate(_) => {}
+        Stmt::Store(_) | Stmt::Evaluate(_) => {}
     }
 }
 
@@ -91,13 +91,13 @@ fn collect_written(stmt: &Stmt, written: &mut HashSet<BufferId>) {
             }
         }
         Stmt::For(for_) => collect_written(&for_.body, written),
-        Stmt::BlockRealize(BlockRealize { block, .. }) => {
+        Stmt::Block(BlockStmt { block, .. }) => {
             collect_written(&block.body, written);
             if let Some(init) = &block.init {
                 collect_written(init, written);
             }
         }
-        Stmt::BufferStore(store) => {
+        Stmt::Store(store) => {
             written.insert(store.buffer);
         }
         Stmt::Evaluate(_) => {}
@@ -120,7 +120,7 @@ mod tests {
             init: Some(Box::new(b.store([0i64], 2.0f32))),
             alloc_buffers: Vec::new(),
         };
-        let stmt = Stmt::BlockRealize(BlockRealize { iter_values: Vec::new(), predicate: Expr::boolean(true), block: Box::new(block) });
+        let stmt = Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: Expr::boolean(true), block: Box::new(block) });
         let written = stmt.written_buffers();
         assert!(written.contains(&a.id));
         assert!(written.contains(&b.id));

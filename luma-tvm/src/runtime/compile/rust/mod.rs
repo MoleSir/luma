@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::tir::{
-    AttrValue, BinaryOp, BlockRealize, Buffer, BufferId, CmpOp, DataType, Expr, For, ForKind, IterType, PrimFunc, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, ForKind, ForStmt, IterType, PrimFunc, Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -169,8 +169,8 @@ impl<'a> Printer<'a> {
                 }
             }
             Stmt::For(for_) => self.emit_for(for_)?,
-            Stmt::BlockRealize(br) => self.emit_block_realize(br)?,
-            Stmt::BufferStore(store) => {
+            Stmt::Block(br) => self.emit_block_stmt(br)?,
+            Stmt::Store(store) => {
                 let info = self.buffers.get(&store.buffer).cloned().ok_or(RustError::UnknownBuffer(store.buffer))?;
                 let index = self.linear_index(&info, &store.indices)?;
                 let value = self.expr(&store.value)?;
@@ -184,7 +184,7 @@ impl<'a> Printer<'a> {
         Ok(())
     }
 
-    fn emit_for(&mut self, for_: &For) -> RustResult<()> {
+    fn emit_for(&mut self, for_: &ForStmt) -> RustResult<()> {
         match for_.kind {
             ForKind::Parallel => {
                 self.needs_parallel = true;
@@ -211,7 +211,7 @@ impl<'a> Printer<'a> {
         Ok(())
     }
 
-    fn emit_block_realize(&mut self, br: &BlockRealize) -> RustResult<()> {
+    fn emit_block_stmt(&mut self, br: &BlockStmt) -> RustResult<()> {
         self.line("{");
         self.indent += 1;
 
@@ -342,6 +342,8 @@ impl<'a> Printer<'a> {
                     BinaryOp::Mod => Ok(format!("tir_floormod(({lhs}) as i64, ({rhs}) as i64)")),
                     BinaryOp::Max => Ok(format!("(if ({lhs}) > ({rhs}) {{ {lhs} }} else {{ {rhs} }})")),
                     BinaryOp::Min => Ok(format!("(if ({lhs}) < ({rhs}) {{ {lhs} }} else {{ {rhs} }})")),
+                    BinaryOp::And => Ok(format!("({lhs} && {rhs})")),
+                    BinaryOp::Or => Ok(format!("({lhs} || {rhs})")),
                 }
             }
             Expr::Unary { op, value } => {
@@ -362,8 +364,6 @@ impl<'a> Printer<'a> {
                 };
                 Ok(format!("({} {} {})", self.expr(lhs)?, op, self.expr(rhs)?))
             }
-            Expr::And(lhs, rhs) => Ok(format!("({} && {})", self.expr(lhs)?, self.expr(rhs)?)),
-            Expr::Or(lhs, rhs) => Ok(format!("({} || {})", self.expr(lhs)?, self.expr(rhs)?)),
             Expr::Select { cond, true_value, false_value } => {
                 Ok(format!("(if {} {{ {} }} else {{ {} }})", self.expr(cond)?, self.expr(true_value)?, self.expr(false_value)?))
             }

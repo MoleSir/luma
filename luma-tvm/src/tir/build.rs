@@ -1,5 +1,5 @@
 use crate::tir::{
-    AttrValue, Block, BlockRealize, Buffer, BufferId, DataType, Expr, For, ForKind, IterVar, PrimFunc, Stmt, TirError, TirResult, Var,
+    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Expr, ForKind, ForStmt, IterVar, PrimFunc, Stmt, TirError, TirResult, Var,
     VarId,
 };
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ where
     let vars: [Var; N] = dims.map(|(name, _)| Var::int64(name));
     let mut stmt = f(&vars);
     for (var, (_, len)) in vars.into_iter().zip(dims).rev() {
-        stmt = Stmt::For(For { kind, var, len, body: Box::new(stmt) });
+        stmt = Stmt::For(ForStmt { kind, var, len, body: Box::new(stmt) });
     }
     stmt
 }
@@ -96,11 +96,7 @@ impl BlockBuilder {
 
         let block = Block { name, iter_vars, body: Box::new(body), init: init.map(Box::new), alloc_buffers };
 
-        Ok(Stmt::BlockRealize(BlockRealize {
-            iter_values,
-            predicate: predicate.unwrap_or(Expr::boolean(true)),
-            block: Box::new(block),
-        }))
+        Ok(Stmt::Block(BlockStmt { iter_values, predicate: predicate.unwrap_or(Expr::boolean(true)), block: Box::new(block) }))
     }
 }
 

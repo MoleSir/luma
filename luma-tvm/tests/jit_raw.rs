@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use luma_tvm::runtime::compile::c::{CompiledKernel, CCompileError};
+use luma_tvm::runtime::compile::c::{CCompileError, CompiledKernel};
 use luma_tvm::te;
 use luma_tvm::tir::stmt::seq;
 use luma_tvm::tir::{DataType, PrimFunc, PrimFuncBuilder, Schedule, grid};

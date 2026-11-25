@@ -1,15 +1,15 @@
 use super::{ReduceKind, TeError, TeExpr, TeResult, Tensor, TensorId, TensorOp};
 use crate::tir::{
-    BinaryOp, Block, BlockRealize, Buffer, DataType, Expr, For, ForKind, IterType, IterVar, PrimFunc, PrimFuncBuilder, Stmt, Var,
+    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr, ForKind, ForStmt, IterType, IterVar, PrimFunc, PrimFuncBuilder, Stmt, Var,
 };
 use std::collections::{HashMap, HashSet};
 
 /// 从单个 output Tensor 出发，lower 出一个 PrimFunc。
 ///
 /// 规则：
-/// - 所有可达 Placeholder 作为输入参数；
+/// - 所有可达 PlaceholderOp 作为输入参数；
 /// - output Tensor 作为输出参数（PrimFunc 没有返回值）；
-/// - 其余可达 Compute 作为中间 buffer，放在 root block 的 alloc_buffers。
+/// - 其余可达 ComputeOp 作为中间 buffer，放在 root block 的 alloc_buffers。
 pub fn lower(output: &Tensor) -> TeResult<PrimFunc> {
     let mut lowering = Lowering::new(output);
     lowering.run()
@@ -51,7 +51,7 @@ impl<'a> Lowering<'a> {
         self.collect_order(self.output)?;
 
         // 输出不可以由 place holder 得到
-        if matches!(&*self.output.op, TensorOp::Placeholder(_)) {
+        if matches!(self.output.op(), TensorOp::Placeholder(_)) {
             return Err(TeError::Unsupported("cannot lower a placeholder tensor".to_string()));
         }
 
@@ -71,7 +71,7 @@ impl<'a> Lowering<'a> {
         for tensor in &self.order {
             let dtype = tensor.dtype()?;
             // 根据 tensor 的类型获取 buffer 对象
-            let buffer = if matches!(&*tensor.op, TensorOp::Placeholder(_)) || tensor.id() == self.output.id() {
+            let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) || tensor.id() == self.output.id() {
                 // 如果 tensor 是 placehold 或者 tensor 是 output，直接创建 param，他们不是由 func 内部计算得到的
                 func_builder.param(tensor.name(), tensor.shape().to_vec(), dtype)
             } else {
@@ -87,7 +87,7 @@ impl<'a> Lowering<'a> {
         let order = self.order.clone();
         let mut stmts = Vec::new();
         for tensor in &order {
-            if matches!(&*tensor.op, TensorOp::Compute(_)) {
+            if matches!(tensor.op(), TensorOp::Compute(_)) {
                 stmts.push(self.emit_compute(tensor)?);
             }
         }
@@ -101,7 +101,7 @@ impl<'a> Lowering<'a> {
                 return Err(TeError::DuplicateName("root".to_string()));
             }
             let root = Block { name: "root".to_string(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
-            Stmt::BlockRealize(BlockRealize { iter_values: Vec::new(), predicate: Expr::BoolImm(true), block: Box::new(root) })
+            Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: Expr::BoolImm(true), block: Box::new(root) })
         };
 
         Ok(func_builder.finish(body))
@@ -112,7 +112,7 @@ impl<'a> Lowering<'a> {
             return Ok(());
         }
 
-        match &*tensor.op {
+        match tensor.op() {
             TensorOp::Placeholder(_) => self.order.push(tensor.clone()),
             TensorOp::Compute(compute) => {
                 for input in compute.body.collect_inputs() {
@@ -127,7 +127,7 @@ impl<'a> Lowering<'a> {
 
     // tensor 必须是一个 compute，获取这个 tensor 的计算过程，封装为一个 tir::Stmt
     fn emit_compute(&mut self, tensor: &Tensor) -> TeResult<Stmt> {
-        let compute = match &*tensor.op {
+        let compute = match tensor.op() {
             TensorOp::Compute(compute) => compute,
             TensorOp::Placeholder(_) => Err(TeError::Unsupported("cannot emit a placeholder as a compute".to_string()))?,
         };
@@ -208,7 +208,7 @@ impl<'a> Lowering<'a> {
                     prelude.extend(lowered.prelude);
                     lowered_indices.push(lowered.value);
                 }
-                Ok(LoweredExpr { value: Expr::BufferLoad { buffer: buffer.id, dtype: buffer.dtype, indices: lowered_indices }, prelude })
+                Ok(LoweredExpr { value: Expr::BufferLoad { buffer: buffer.id, indices: lowered_indices }, prelude })
             }
             TeExpr::Binary { op, lhs, rhs } => {
                 let lhs = self.lower_expr(lhs, spatial_axes, stage_name)?;
@@ -227,20 +227,6 @@ impl<'a> Lowering<'a> {
                 let mut prelude = lhs.prelude;
                 prelude.extend(rhs.prelude);
                 Ok(LoweredExpr { value: Expr::Cmp { op: *op, lhs: Box::new(lhs.value), rhs: Box::new(rhs.value) }, prelude })
-            }
-            TeExpr::And(lhs, rhs) => {
-                let lhs = self.lower_expr(lhs, spatial_axes, stage_name)?;
-                let rhs = self.lower_expr(rhs, spatial_axes, stage_name)?;
-                let mut prelude = lhs.prelude;
-                prelude.extend(rhs.prelude);
-                Ok(LoweredExpr { value: Expr::And(Box::new(lhs.value), Box::new(rhs.value)), prelude })
-            }
-            TeExpr::Or(lhs, rhs) => {
-                let lhs = self.lower_expr(lhs, spatial_axes, stage_name)?;
-                let rhs = self.lower_expr(rhs, spatial_axes, stage_name)?;
-                let mut prelude = lhs.prelude;
-                prelude.extend(rhs.prelude);
-                Ok(LoweredExpr { value: Expr::Or(Box::new(lhs.value), Box::new(rhs.value)), prelude })
             }
             TeExpr::Select { cond, true_value, false_value } => {
                 let cond = self.lower_expr(cond, spatial_axes, stage_name)?;
@@ -354,9 +340,9 @@ fn wrap_block(block: Block) -> Stmt {
         .collect();
     let iter_values: Vec<Expr> = loop_data.iter().map(|(var, _)| Expr::Var(var.id)).collect();
 
-    let mut stmt = Stmt::BlockRealize(BlockRealize { iter_values, predicate: Expr::BoolImm(true), block: Box::new(block) });
+    let mut stmt = Stmt::Block(BlockStmt { iter_values, predicate: Expr::BoolImm(true), block: Box::new(block) });
     for (var, len) in loop_data.into_iter().rev() {
-        stmt = Stmt::For(For { kind: ForKind::Serial, var, len, body: Box::new(stmt) });
+        stmt = Stmt::For(ForStmt { kind: ForKind::Serial, var, len, body: Box::new(stmt) });
     }
     stmt
 }

@@ -1,19 +1,4 @@
-use crate::tir::{DataType, Expr, IterType, IterVar, Var, VarId};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_VAR_ID: AtomicU64 = AtomicU64::new(0);
-
-impl VarId {
-    pub fn new() -> Self {
-        VarId(NEXT_VAR_ID.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-impl Default for VarId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+use crate::tir::{DataType, Expr, IterType, IterVar, Var};
 
 impl Var {
     pub fn expr(&self) -> Expr {

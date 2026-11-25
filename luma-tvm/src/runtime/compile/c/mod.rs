@@ -1,20 +1,20 @@
-mod lower;
 mod driver;
-mod kernel;
 mod error;
+mod kernel;
+mod lower;
 
-pub use lower::{GenerateC, generate_c};
-pub use driver::{CompileOptions, OpenMpPolicy, };
+pub use driver::{CompileOptions, OpenMpPolicy};
 pub use error::{CCompileError, CCompileResult};
 pub use kernel::{CompiledKernel, ParamInfo, ParamKind};
 use kernel::{KernelPlan, buffer_numel};
+pub use lower::{GenerateC, generate_c};
 
-use std::ffi::c_void;
-use std::sync::RwLockReadGuard;
-use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
-use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use super::CompileBackend;
 use crate::tir::{DataType, PrimFunc};
+use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
+use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
+use std::ffi::c_void;
+use std::sync::RwLockReadGuard;
 
 /// C JIT backend targeting luma's CPU device.
 pub struct CpuBackend {

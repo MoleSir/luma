@@ -6,7 +6,7 @@ A tiny TVM-style tensor compiler for [luma](../README.md).
 TE (placeholder / compute / reduce)
         │  lower
         ▼
-PrimFunc (TIR: For / BlockRealize / BufferStore)
+PrimFunc (TIR: ForStmt / BlockStmt / StoreStmt)
         │  Schedule: split / fuse / reorder / parallel / vectorize / unroll
         ▼
 C source ──▶ cc ──▶ dlopen ──▶ compiled kernel
@@ -86,11 +86,11 @@ cargo run -p luma-tvm --example gemm          # print a hand-built TIR function
 
 - `PrimFunc` parameters are either buffer parameters (`buffer_map`) or scalar
   parameters. The runtime classifies buffer parameters as inputs (never
-  written) or outputs (written by a `BufferStore`).
+  written) or outputs (written by a `StoreStmt`).
 - Generated functions have the ABI `void kernel(void** args)`, with `args[i]`
   corresponding to `PrimFunc::params[i]`. Input buffers are `const` pointers;
   outputs are writable pointers.
-- Intermediate buffers (`BlockRealize::alloc_buffers`) are allocated with
+- Intermediate buffers (`BlockStmt::alloc_buffers`) are allocated with
   `calloc` when the block is entered and released with `free` when it exits.
   A partially predicated tile or a reduce temporary therefore starts zeroed and
   is deterministic.

@@ -2,8 +2,8 @@ use std::time::Instant;
 
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
-use luma_tvm::runtime::compile::c::{CompileOptions, CpuBackend};
 use luma_tvm::runtime::compile::CompileBackend;
+use luma_tvm::runtime::compile::c::{CompileOptions, CpuBackend};
 use luma_tvm::te;
 use luma_tvm::tir::{DataType, Schedule};
 

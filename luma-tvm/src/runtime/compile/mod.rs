@@ -1,7 +1,7 @@
 pub mod c;
 pub mod rust;
-use luma_tensor::{Device, DynTensor};
 use crate::tir::PrimFunc;
+use luma_tensor::{Device, DynTensor};
 
 /// A compiled execution backend for a single [`PrimFunc`].
 ///

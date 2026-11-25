@@ -26,7 +26,7 @@ pub struct Schedule {
 impl Schedule {
     pub fn new(func: PrimFunc) -> TirResult<Self> {
         let PrimFunc { params, buffer_map, buffers, attrs, body } = func;
-        
+
         // 将 tir::Stmt 的 AST 转为 schdule 的图结构，方便修改
         let graph = arena::Graph::from_tir(body)?;
         let schedule = Self { params, buffer_map, buffers, attrs, graph };
@@ -59,41 +59,41 @@ impl Schedule {
         // 根据 ref 中的 id 找到 node
         let node = self.graph.node(block_ref.id).ok_or_else(|| TirError::BlockNotFound(block_ref.name.clone()))?;
 
-        // node 类型必须是 BlockRealize
-        if !matches!(node.stmt(), arena::Stmt::BlockRealize(_)) {
-            Err(TirError::MalformedIr(format!("node {} is not a block realize", block_ref.id)))?
+        // node 类型必须是 BlockStmt
+        if !matches!(node.stmt(), arena::Stmt::Block(_)) {
+            Err(TirError::MalformedIr(format!("node {} is not a block statement", block_ref.id)))?
         }
 
         // 取出这个 node 之前的所有 For 循环
         Ok(self.graph.for_ancestors(block_ref.id))
     }
 
-    /// 输入 NodeId，取出对应的 For
-    pub fn as_for(&self, id: arena::NodeId) -> TirResult<&arena::For> {
+    /// 输入 NodeId，取出对应的 ForStmt
+    pub fn as_for(&self, id: arena::NodeId) -> TirResult<&arena::ForStmt> {
         match self.as_stmt(id)? {
             arena::Stmt::For(for_) => Ok(for_),
             _ => Err(TirError::MalformedIr(format!("node {id} is not a loop"))),
         }
     }
 
-    /// 输入 NodeId，取出 BlockRealize 里的 Block
+    /// 输入 NodeId，取出 BlockStmt 里的 Block
     pub fn as_block(&self, id: arena::NodeId) -> TirResult<&arena::Block> {
         match self.as_stmt(id)? {
-            arena::Stmt::BlockRealize(br) => Ok(&br.block),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a block realize"))),
+            arena::Stmt::Block(br) => Ok(&br.block),
+            _ => Err(TirError::MalformedIr(format!("node {id} is not a block statement"))),
         }
     }
 
-    pub fn as_block_realize(&self, id: arena::NodeId) -> TirResult<&arena::BlockRealize> {
+    pub fn as_block_stmt(&self, id: arena::NodeId) -> TirResult<&arena::BlockStmt> {
         match self.as_stmt(id)? {
-            arena::Stmt::BlockRealize(br) => Ok(br),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a block realize"))),
+            arena::Stmt::Block(br) => Ok(br),
+            _ => Err(TirError::MalformedIr(format!("node {id} is not a block statement"))),
         }
     }
 
-    pub fn as_buffer_store(&self, id: arena::NodeId) -> TirResult<&arena::BufferStore> {
+    pub fn as_store(&self, id: arena::NodeId) -> TirResult<&arena::StoreStmt> {
         match self.as_stmt(id)? {
-            arena::Stmt::BufferStore(store) => Ok(store),
+            arena::Stmt::Store(store) => Ok(store),
             _ => Err(TirError::MalformedIr(format!("node {id} is not a buffer store"))),
         }
     }
@@ -180,9 +180,11 @@ impl Schedule {
 
         // 新树：outer(var0, div_ceil) -> inner(var1, factor) -> 旧 body
         let inner =
-            self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var1.clone(), len: factor, body: old_body }));
+            self.graph
+                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: var1.clone(), len: factor, body: old_body }));
         let outer =
-            self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var0.clone(), len: outer_len, body: inner }));
+            self.graph
+                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: var0.clone(), len: outer_len, body: inner }));
 
         // 维护 parent：旧 body -> inner -> outer -> 原 parent/root
         /*
@@ -246,7 +248,9 @@ impl Schedule {
         self.graph.substitute(innermost.id, &map)?;
 
         // 融合后的 For 包住原最内层 body
-        let fused = self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
+        let fused =
+            self.graph
+                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
         self.graph.set_parent(body, Some(fused))?;
         self.graph.replace_child_or_root(parent, lops[0].id, fused)?;
         for lop in lops {
@@ -355,7 +359,7 @@ impl Schedule {
         // 从内到外重建新链，最内层包住 block
         let mut current = block.id;
         for (var, len) in new_loops.into_iter().rev() {
-            let id = self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var, len, body: current }));
+            let id = self.graph.alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var, len, body: current }));
             self.graph.set_parent(current, Some(id))?;
             current = id;
         }

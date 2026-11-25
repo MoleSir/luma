@@ -8,8 +8,9 @@ use crate::tir::{DataType, IterType, IterVar, Var};
 pub use lower::*;
 
 pub fn placeholder(shape: impl Into<Vec<usize>>, dtype: DataType, name: impl Into<String>) -> TeResult<Tensor> {
-    let place = Placeholder::new(name, shape, dtype);
-    Ok(Tensor { op: Rc::new(TensorOp::Placeholder(place)) })
+    let node =
+        TensorNode { id: TensorId::new(), name: name.into(), shape: shape.into(), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
+    Ok(Tensor { node: Rc::new(node) })
 }
 
 pub fn compute<F>(shape: impl Into<Vec<usize>>, name: impl Into<String>, f: F) -> TeResult<Tensor>
@@ -25,10 +26,15 @@ where
     // 传入 F 获得表达式
     let expr = f(&vars);
 
-    // inputs / reduce_axes / dtype 都从 body 推导，Compute 只保存构造时的身份信息
-    let compute = Compute { id: TensorId::new(), name: name.into(), shape, spatial_axes: iter_vars, body: expr };
+    // inputs / reduce_axes / dtype 都从 body 推导，ComputeOp 只保存计算信息
+    let node = TensorNode {
+        id: TensorId::new(),
+        name: name.into(),
+        shape,
+        op: TensorOp::Compute(ComputeOp { spatial_axes: iter_vars, body: expr }),
+    };
 
-    Ok(Tensor { op: Rc::new(TensorOp::Compute(compute)) })
+    Ok(Tensor { node: Rc::new(node) })
 }
 
 pub fn reduce_axis(name: impl Into<String>, len: usize) -> IterVar {
@@ -84,7 +90,7 @@ mod tests {
     #[test]
     fn compute_graph_is_derived_from_body() {
         let (a, b, c) = gemm();
-        let compute = match &*c.op {
+        let compute = match c.op() {
             TensorOp::Compute(compute) => compute,
             TensorOp::Placeholder(_) => panic!("expected compute tensor"),
         };
