@@ -4,7 +4,9 @@ use std::hash::{Hash, Hasher};
 /// Handle to an `arena::Stmt::BlockRealize` node.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockRef {
+    /// 指向 graph.nodes 中的位置（一定是一个 Block Stmt）
     pub(super) id: arena::NodeId,
+    /// block 的名称
     pub(super) name: String,
 }
 
@@ -25,7 +27,9 @@ impl BlockRef {
 /// Handle to an `arena::Stmt::For` node. Identity is the arena node id.
 #[derive(Clone, Debug)]
 pub struct LoopRef {
+    /// 指向 graph.nodes 中的位置（一定是一个 Block Stmt）
     pub(super) id: arena::NodeId,
+    /// 循环变量
     pub(super) var: Var,
 }
 

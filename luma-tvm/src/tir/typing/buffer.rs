@@ -32,6 +32,7 @@ impl Buffer {
         Stmt::BufferStore(BufferStore { buffer: self.id, indices: indices.into_iter().map(Into::into).collect(), value: value.into() })
     }
 
+    // 给 N 维度的 Buffer 传入 N 个 Expr 作为索引，返回对应的全局索引
     pub fn linearize(&self, indices: &[Expr]) -> TirResult<Expr> {
         if indices.len() != self.shape.len() {
             return Err(TirError::IndexCountMismatch { buffer: self.name.clone(), expected: self.shape.len(), got: indices.len() });

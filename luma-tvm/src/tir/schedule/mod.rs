@@ -11,31 +11,32 @@ mod handle;
 pub use handle::*;
 mod verify;
 
-// -----------------------------------------------------------------------------
+// =============================================================================
 // Schedule
-// -----------------------------------------------------------------------------
+// =============================================================================
 
 pub struct Schedule {
     params: Vec<Var>,
     buffer_map: HashMap<VarId, BufferId>,
     buffers: HashMap<BufferId, Buffer>,
     attrs: HashMap<String, AttrValue>,
-    arena: arena::StmtArena,
+    graph: arena::Graph,
 }
 
 impl Schedule {
     pub fn new(func: PrimFunc) -> TirResult<Self> {
         let PrimFunc { params, buffer_map, buffers, attrs, body } = func;
-
-        let arena = arena::StmtArena::from_tir(body)?;
-        let schedule = Self { params, buffer_map, buffers, attrs, arena };
+        
+        // 将 tir::Stmt 的 AST 转为 schdule 的图结构，方便修改
+        let graph = arena::Graph::from_tir(body)?;
+        let schedule = Self { params, buffer_map, buffers, attrs, graph };
         schedule.verify()?;
         Ok(schedule)
     }
 
     pub fn prim_func(self) -> TirResult<PrimFunc> {
         self.verify()?;
-        let body = self.arena.to_tir()?;
+        let body = self.graph.to_tir()?;
         Ok(PrimFunc {
             params: self.params.clone(),
             buffer_map: self.buffer_map.clone(),
@@ -50,13 +51,13 @@ impl Schedule {
     pub fn get_block(&self, name: impl Into<String>) -> TirResult<BlockRef> {
         // 根据 name 找到 node
         let name = name.into();
-        let id = self.arena.find_block(&name)?;
+        let id = self.graph.find_block(&name)?;
         Ok(BlockRef::new(id, name))
     }
 
     pub fn get_loops(&self, block_ref: &BlockRef) -> TirResult<Vec<LoopRef>> {
         // 根据 ref 中的 id 找到 node
-        let node = self.arena.node(block_ref.id).ok_or_else(|| TirError::BlockNotFound(block_ref.name.clone()))?;
+        let node = self.graph.node(block_ref.id).ok_or_else(|| TirError::BlockNotFound(block_ref.name.clone()))?;
 
         // node 类型必须是 BlockRealize
         if !matches!(node.stmt(), arena::Stmt::BlockRealize(_)) {
@@ -64,7 +65,7 @@ impl Schedule {
         }
 
         // 取出这个 node 之前的所有 For 循环
-        Ok(self.arena.for_ancestors(block_ref.id))
+        Ok(self.graph.for_ancestors(block_ref.id))
     }
 
     /// 输入 NodeId，取出对应的 For
@@ -98,14 +99,11 @@ impl Schedule {
     }
 
     fn as_stmt(&self, id: arena::NodeId) -> TirResult<&arena::Stmt> {
-        self.arena
-            .node(id)
-            .map(|node| node.stmt())
-            .ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
+        self.graph.node(id).map(|node| node.stmt()).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
     }
 
     fn node(&self, id: arena::NodeId) -> TirResult<&Node> {
-        self.arena.node(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
+        self.graph.node(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
     }
 
     pub fn get_loop_extent(&self, lop: LoopRef) -> TirResult<usize> {
@@ -139,7 +137,7 @@ impl Schedule {
     }
 
     fn set_loop_kind(&mut self, lop: &LoopRef, kind: ForKind) -> TirResult<()> {
-        let node = self.arena.node_mut(lop.id).ok_or_else(|| TirError::LoopNotFound(lop.var.name.clone()))?;
+        let node = self.graph.node_mut(lop.id).ok_or_else(|| TirError::LoopNotFound(lop.var.name.clone()))?;
         match &mut node.stmt {
             arena::Stmt::For(for_) => for_.kind = kind,
             _ => return Err(TirError::MalformedIr(format!("node {} is not a loop", lop.id))),
@@ -160,6 +158,7 @@ impl Schedule {
             let lop = self.as_for(lop_ref.id)?;
             (lop.var.clone(), lop.len, lop.body, self.node(lop_ref.id)?.parent())
         };
+        // 必须要求可以整除
         let divisible = len % factor == 0;
         if !divisible && !self.is_predicable(old_body)? {
             return Err(TirError::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
@@ -169,33 +168,32 @@ impl Schedule {
         // 生成 outer/inner 变量、替换后的新索引表达式
         let var0 = Var::new(format!("{}_0", var.name), var.dtype); // outer
         let var1 = Var::new(format!("{}_1", var.name), var.dtype); // inner
+        // 用新的表达式替换原来的
         let index = &var0 * factor + &var1;
         let condition = expr::lt(index.clone(), len);
 
         // 替换 lop node 的后续结点的 var 变量
-        self.arena.substitute(lop_ref.id, &HashMap::from([(var.id, index)]))?;
+        self.graph.substitute(lop_ref.id, &HashMap::from([(var.id, index)]))?;
         if !divisible {
             self.add_predicate(old_body, &condition)?;
         }
 
         // 新树：outer(var0, div_ceil) -> inner(var1, factor) -> 旧 body
         let inner =
-            self.arena
-                .alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var1.clone(), len: factor, body: old_body }));
+            self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var1.clone(), len: factor, body: old_body }));
         let outer =
-            self.arena
-                .alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var0.clone(), len: outer_len, body: inner }));
+            self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: var0.clone(), len: outer_len, body: inner }));
 
         // 维护 parent：旧 body -> inner -> outer -> 原 parent/root
         /*
             Origin: parent -> lop_ref -> old_body
             Now:    parent -> outer -> inner -> old_body
         */
-        self.arena.set_parent(old_body, Some(inner))?;
-        self.arena.set_parent(inner, Some(outer))?;
+        self.graph.set_parent(old_body, Some(inner))?;
+        self.graph.set_parent(inner, Some(outer))?;
         // form [parent] -> [lop_ref.id] To [parent] -> [outter]
-        self.arena.replace_child_or_root(parent, lop_ref.id, outer)?;
-        self.arena.tombstone(lop_ref.id);
+        self.graph.replace_child_or_root(parent, lop_ref.id, outer)?;
+        self.graph.tombstone(lop_ref.id);
 
         self.debug_verify();
         Ok((LoopRef::new(outer, var0), LoopRef::new(inner, var1)))
@@ -245,16 +243,14 @@ impl Schedule {
         }
 
         // 替换最内层 body 里的变量引用
-        self.arena.substitute(innermost.id, &map)?;
+        self.graph.substitute(innermost.id, &map)?;
 
         // 融合后的 For 包住原最内层 body
-        let fused = self
-            .arena
-            .alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
-        self.arena.set_parent(body, Some(fused))?;
-        self.arena.replace_child_or_root(parent, lops[0].id, fused)?;
+        let fused = self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
+        self.graph.set_parent(body, Some(fused))?;
+        self.graph.replace_child_or_root(parent, lops[0].id, fused)?;
         for lop in lops {
-            self.arena.tombstone(lop.id);
+            self.graph.tombstone(lop.id);
         }
 
         self.debug_verify();
@@ -292,10 +288,8 @@ impl Schedule {
         // 新链：new_loops[i].body -> new_loops[i+1]，最后一个指向原 body
         for i in 0..new_loops.len() {
             let next = if i + 1 < new_loops.len() { new_loops[i + 1] } else { body };
-            let node = self
-                .arena
-                .node_mut(new_loops[i])
-                .ok_or_else(|| TirError::MalformedIr(format!("node {} is missing", new_loops[i])))?;
+            let node =
+                self.graph.node_mut(new_loops[i]).ok_or_else(|| TirError::MalformedIr(format!("node {} is missing", new_loops[i])))?;
             match &mut node.stmt {
                 arena::Stmt::For(for_) => for_.body = next,
                 _ => return Err(TirError::MalformedIr(format!("node {} is not a loop", new_loops[i]))),
@@ -303,11 +297,11 @@ impl Schedule {
         }
 
         // parent：最外层接回原 parent/root，其余依次挂到前一个 loop
-        self.arena.replace_child_or_root(parent, old_loops[0], new_loops[0])?;
+        self.graph.replace_child_or_root(parent, old_loops[0], new_loops[0])?;
         for i in 1..new_loops.len() {
-            self.arena.set_parent(new_loops[i], Some(new_loops[i - 1]))?;
+            self.graph.set_parent(new_loops[i], Some(new_loops[i - 1]))?;
         }
-        self.arena.set_parent(body, Some(*new_loops.last().unwrap()))?;
+        self.graph.set_parent(body, Some(*new_loops.last().unwrap()))?;
 
         self.debug_verify();
         Ok(())
@@ -356,20 +350,20 @@ impl Schedule {
             map.insert(for_.var.id, var.expr());
             new_loops.push((var, for_.len));
         }
-        self.arena.substitute(block.id, &map)?;
+        self.graph.substitute(block.id, &map)?;
 
         // 从内到外重建新链，最内层包住 block
         let mut current = block.id;
         for (var, len) in new_loops.into_iter().rev() {
-            let id = self.arena.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var, len, body: current }));
-            self.arena.set_parent(current, Some(id))?;
+            let id = self.graph.alloc(arena::Stmt::For(arena::For { kind: ForKind::Serial, var, len, body: current }));
+            self.graph.set_parent(current, Some(id))?;
             current = id;
         }
 
         // 用新链替换 target 下的旧内层链，并删除旧循环
-        self.arena.replace_child_or_root(Some(target.id), inner_loops[0].id, current)?;
+        self.graph.replace_child_or_root(Some(target.id), inner_loops[0].id, current)?;
         for lop in inner_loops {
-            self.arena.tombstone(lop.id);
+            self.graph.tombstone(lop.id);
         }
 
         self.debug_verify();

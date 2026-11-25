@@ -12,9 +12,7 @@ fn gemm() -> PrimFunc {
         let vi = builder.spatial_axis("vi", 128, i);
         let vj = builder.spatial_axis("vj", 128, j);
         let vk = builder.reduce_axis("vk", 128, k);
-        builder
-            .init(c.store([&vi, &vj], 0.0f32))
-            .body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
+        builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
         builder.build("C").unwrap()
     });
 
@@ -234,6 +232,6 @@ fn compute_at_after_split() {
 fn verify_rejects_stale_parent() {
     let mut schedule = Schedule::new(gemm()).unwrap();
     let c = schedule.get_block("C").unwrap();
-    schedule.arena.set_parent(c.id(), None).unwrap();
+    schedule.graph.set_parent(c.id(), None).unwrap();
     assert!(schedule.verify().is_err());
 }

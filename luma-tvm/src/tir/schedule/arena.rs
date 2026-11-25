@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-
 use crate::tir;
 use crate::tir::{Buffer, BufferId, Expr, ForKind, IterVar, LoopRef, TirError, TirResult, Var, VarId};
 
@@ -47,6 +46,7 @@ pub struct Block {
     pub alloc_buffers: Vec<Buffer>,
 }
 
+/// Node 是一个 Stmt + 其父 Stmt id（在 Graph.nodes 数组的位置）
 #[derive(Clone, Debug)]
 pub struct Node {
     pub(crate) parent: Option<NodeId>,
@@ -65,7 +65,7 @@ impl Node {
 }
 
 #[derive(Clone, Debug)]
-pub struct StmtArena {
+pub struct Graph {
     /// `None` marks a node consumed by `split`/`fuse`. Ids are never reused,
     /// so a stale `LoopRef` resolves to `None` and reports `LoopNotFound`
     /// instead of silently aliasing a new node.
@@ -73,7 +73,7 @@ pub struct StmtArena {
     pub(crate) root: NodeId,
 }
 
-impl StmtArena {
+impl Graph {
     pub fn from_tir(stmt: tir::Stmt) -> TirResult<Self> {
         let mut nodes = Vec::new();
         let root = tir_to_arena(stmt, None, &mut nodes)?;
@@ -86,6 +86,7 @@ impl StmtArena {
         arena_to_tir(&mut nodes, id)
     }
 
+    /// 找到 Graph 中的 BlockRealize 中 block.name == name 的这个 Stmt 的 NodeId 
     pub fn find_block(&self, name: &str) -> TirResult<NodeId> {
         find_block(self, self.root, name).ok_or_else(|| TirError::BlockNotFound(name.to_string()))
     }
@@ -128,7 +129,7 @@ impl StmtArena {
         loops
     }
 
-    // 将 node id 以及其所有 child 结点的 var 替换为 Expr
+    /// 将 node id 以及其所有 child 结点的 var 替换为 Expr
     pub(crate) fn substitute(&mut self, id: NodeId, map: &HashMap<VarId, Expr>) -> TirResult<()> {
         let mut children = Vec::new();
 
@@ -166,9 +167,8 @@ impl StmtArena {
         match parent {
             Some(parent_id) => {
                 // parent -> old
-                let parent_node = self
-                    .node_mut(parent_id)
-                    .ok_or_else(|| TirError::MalformedIr(format!("parent node {parent_id} is missing")))?;
+                let parent_node =
+                    self.node_mut(parent_id).ok_or_else(|| TirError::MalformedIr(format!("parent node {parent_id} is missing")))?;
 
                 // 在 parent 的结构中找到 old，因为不确定 parent 是什么 Stmt
                 match &mut parent_node.stmt {
@@ -210,9 +210,7 @@ impl StmtArena {
             }
         }
 
-        let new_node = self
-            .node_mut(new)
-            .ok_or_else(|| TirError::MalformedIr(format!("replacement node {new} is missing")))?;
+        let new_node = self.node_mut(new).ok_or_else(|| TirError::MalformedIr(format!("replacement node {new} is missing")))?;
         new_node.parent = parent;
         Ok(())
     }
@@ -228,18 +226,25 @@ impl StmtArena {
 fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<Node>>) -> TirResult<NodeId> {
     // Reserve the id first so children can point back to it.
     let id = nodes.len();
+    // 先占个位子
     nodes.push(None);
 
     let flat = match stmt {
         tir::Stmt::Seq(stmts) => {
+            // tir 的 Seq，直接递归其中的子 stmts
             let children = stmts.into_iter().map(|stmt| tir_to_arena(stmt, Some(id), nodes)).collect::<TirResult<Vec<_>>>()?;
             Stmt::Seq(children)
         }
         tir::Stmt::For(for_) => {
-            Stmt::For(For { kind: for_.kind, var: for_.var, len: for_.len, body: tir_to_arena(*for_.body, Some(id), nodes)? })
+            // for stmt 的 body 递归，同时记录新 node 的 parent 是当前 node
+            let body = tir_to_arena(*for_.body, Some(id), nodes)?;
+            // 其他字段不变
+            Stmt::For(For { kind: for_.kind, var: for_.var, len: for_.len, body })
         }
         tir::Stmt::BlockRealize(br) => {
+            // 先得到 block stmt 的 block 对象（其中有多个 stmt）
             let tir::Block { name, iter_vars, body, init, alloc_buffers } = *br.block;
+            // 递归处理 block stmt 中的 body / init stmt
             let body = tir_to_arena(*body, Some(id), nodes)?;
             let init = match init {
                 Some(init) => Some(tir_to_arena(*init, Some(id), nodes)?),
@@ -252,11 +257,14 @@ fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<
             })
         }
         tir::Stmt::BufferStore(store) => {
+            // Store 操作没有 stmt，直接复制所有字段
             Stmt::BufferStore(BufferStore { buffer: store.buffer, indices: store.indices, value: store.value })
         }
+        // eval 操作不变
         tir::Stmt::Evaluate(expr) => Stmt::Evaluate(expr),
     };
 
+    // 将刚才占位的 nodes 赋值为一个 Node
     nodes[id] = Some(Node { parent, stmt: flat });
     Ok(id)
 }
@@ -293,7 +301,7 @@ fn arena_to_tir(nodes: &mut Vec<Option<Node>>, id: NodeId) -> TirResult<tir::Stm
     }
 }
 
-fn find_block(arena: &StmtArena, id: NodeId, name: &str) -> Option<NodeId> {
+fn find_block(arena: &Graph, id: NodeId, name: &str) -> Option<NodeId> {
     let node = arena.node(id)?;
     match node.stmt() {
         Stmt::BlockRealize(br) => {

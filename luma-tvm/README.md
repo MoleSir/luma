@@ -3,94 +3,135 @@
 A tiny TVM-style tensor compiler for [luma](../README.md).
 
 ```
-TensorExpr (TE) ──▶ Schedule ──▶ PrimFunc (TIR) ──▶ Interpreter
-                                                    └─▶ C codegen + cc + dlopen
+TE (placeholder / compute / reduce)
+        │  lower
+        ▼
+PrimFunc (TIR: For / BlockRealize / BufferStore)
+        │  Schedule: split / fuse / reorder / parallel / vectorize / unroll
+        ▼
+C source ──▶ cc ──▶ dlopen ──▶ compiled kernel
+                                   │
+                                   ▼
+                        CompileBackend + DynTensor
 ```
 
-- **TE**: describe each output element (`compute` / `compute_reduce`, plus
-  broadcast elementwise, multi-axis reductions and batched matmul helpers).
-- **Schedule**: transform the loop plan (`split`, `fuse`, `reorder`,
-  `vectorize`, `parallel`, `unroll`, `tile`) without changing the math.
-- **Lower**: turn a scheduled TE stage into an explicit loop-nest IR.
-- **Run**: interpret the IR (correctness baseline), or generate C, compile it
-  with the system `cc`, and load it with `libloading` (performance).
-
-Status: milestones M0–M3 are complete (IR + interpreter, TE/Schedule/lowering,
-C codegen/JIT). M4 provides runnable examples and a matmul schedule benchmark.
-M5 is the design note for bridging `luma-compile` graphs; see
-[docs/luma-compile-bridge.md](docs/luma-compile-bridge.md).
+- **TE**: describe each output element (`compute`, `compute_reduce`, `placeholder`,
+  `reduce_axis`, `sum` / `max` / `min`, elementwise operators).
+- **Lower**: turn a TE graph into one `PrimFunc`. The output and placeholders are
+  buffer parameters; every intermediate compute (and reduce temporary) becomes
+  an `alloc_buffers` entry of the root block, so multi-stage graphs are
+  materialized and emitted in topological order.
+- **Schedule**: transform the TIR loop plan without changing the math
+  (`split`, `fuse`, `reorder`, `parallel`, `vectorize`, `unroll`,
+  `compute_at`).
+- **Run**: generate C, compile it with the system `cc`, load it with
+  `libloading`, and execute it through `CompileBackend` on luma tensors. The
+  C backend uses `Cpu`, so inputs and outputs are `DynTensor<Cpu>` — no
+  bespoke host-tensor type.
 
 ## Example
 
 ```rust
-use luma_tvm::prelude::*;
+use luma_cpu::Cpu;
+use luma_tensor::{DynTensor, Float, Shape, Tensor};
+use luma_tvm::runtime::{CompileBackend, CpuBackend};
+use luma_tvm::te;
+use luma_tvm::tir::{DataType, Schedule};
 
-let n = 1024;
-let mut te = TensorExpr::new();
-let a = te.placeholder("A", DType::F32, &[n])?;
-let b = te.placeholder("B", DType::F32, &[n])?;
-let i = te.axis("i", n);
-let c = te.compute("C", &[i], |v| load(a, &[v[0].clone()]) + load(b, &[v[0].clone()]))?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let n = 1024;
+    let a = te::placeholder(vec![n], DataType::Float32, "A")?;
+    let b = te::placeholder(vec![n], DataType::Float32, "B")?;
+    let c = te::compute(vec![n], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]]))?;
+    let func = te::lower(&c)?;
 
-let mut schedule = te.schedule(c)?;
-let i = schedule.stage(c)?.loops[0].var;
-let (outer, inner) = schedule.split(c, i, 32)?;
-schedule.vectorize(c, inner)?;
-schedule.parallel(c, outer)?;
+    let mut schedule = Schedule::new(func)?;
+    let block = schedule.get_block("C")?;
+    let i = schedule.get_loops(&block)?[0].clone();
+    let (outer, inner) = schedule.split(i, 32)?;
+    schedule.parallel(outer)?;
+    schedule.vectorize(inner)?;
+    let func = schedule.prim_func()?;
 
-let func = schedule.lower()?;
-println!("{func}");
+    let cpu = Cpu::default();
+    let backend = CpuBackend::compile(&func, &cpu)?; // feature "cpu"
 
-let inputs = [HostTensor::from_f32(vec![1.0; n], &[n])?, HostTensor::from_f32(vec![2.0; n], &[n])?];
-let out = CompiledKernel::interpreter(func.clone()).run(&inputs)?;
-let jit = CompiledKernel::compile_c(func, &CCompiler::default())?;
-let out2 = jit.run(&inputs)?;
-assert_eq!(out[0].as_f32()?, out2[0].as_f32()?);
+    let lhs = Tensor::<Cpu, Float>::from_vec_f32(vec![1.0; n], Shape::new(vec![n]), &cpu)?;
+    let rhs = Tensor::<Cpu, Float>::from_vec_f32(vec![2.0; n], Shape::new(vec![n]), &cpu)?;
+    let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)])?;
+    println!("{}", outputs[0]);
+    Ok(())
+}
 ```
 
-## Examples
+`CpuBackend::compile` is the `CompileBackend` trait method; `execute` accepts
+inputs in the order of the non-output buffer parameters and returns outputs in
+the order of the written parameters.
+
+## Features
+
+`cpu` is optional (it pulls in `luma-cpu`); without it luma-tvm is still a pure
+IR/schedule/codegen crate plus the raw JIT API:
+
+```toml
+luma-tvm = { path = "../luma-tvm", features = ["cpu"] }
+```
 
 ```sh
-cargo run -p luma-tvm --example vector_add
-cargo run --release -p luma-tvm --example matmul_bench
+cargo run -p luma-tvm --features cpu --example jit_matmul
+cargo run -p luma-tvm --example gemm          # print a hand-built TIR function
 ```
 
-`matmul_bench` compares three schedules for 256×256 f32 matmul (median of 11
-runs, greedy `OMP_NUM_THREADS=4`, `-O3` without `-march=native`; numbers are
-machine-dependent):
+## How the C backend works
 
-| schedule | time (ms) | GFLOPS |
-| --- | ---: | ---: |
-| naive `b,i,j,k` | 12.37 | 2.7 |
-| `b,i,k,j` + SIMD | 0.74 | 45.4 |
-| 3D blocking + fused parallel + SIMD | 0.57 | 59.2 |
+- `PrimFunc` parameters are either buffer parameters (`buffer_map`) or scalar
+  parameters. The runtime classifies buffer parameters as inputs (never
+  written) or outputs (written by a `BufferStore`).
+- Generated functions have the ABI `void kernel(void** args)`, with `args[i]`
+  corresponding to `PrimFunc::params[i]`. Input buffers are `const` pointers;
+  outputs are writable pointers.
+- Intermediate buffers (`BlockRealize::alloc_buffers`) are allocated with
+  `calloc` when the block is entered and released with `free` when it exits.
+  A partially predicated tile or a reduce temporary therefore starts zeroed and
+  is deterministic.
+- `parallel` / `vectorized` loops emit `#pragma omp` guarded by `#ifdef _OPENMP`.
+  `CompileOptions::openmp` can disable OpenMP or force it; the default (`Auto`)
+  retries without `-fopenmp` if the compiler rejects it.
+- `CpuBackend` makes every input contiguous (`contiguous()` is an Arc clone
+  when it already is), holds the storage read guards for the duration of the
+  call, and constructs outputs with `Tensor::from_vec_*` (zero-copy from the
+  kernel's output `Vec`). luma's Bool storage is bit-packed, so Bool
+  inputs/outputs are converted to/from one byte per element at the boundary;
+  internal Bool buffers stay native.
 
-The blocked kernel splits `i/j/k` by 32, fuses the two output blocks (64
-OpenMP tasks), then reorders to `[ij, ko, ii, ki, ji]` and vectorizes `ji`.
+## v1 scope and limitations
 
-## v1 scope
-
-- Static shapes only; contiguous buffers.
-- Dtypes: F32, F64, I32, U32, U8 (F16/BF16/Bool are rejected).
-- Single-stage lowering: a compute reads placeholders directly.
-  `compute → compute` returns `MultiStageUnsupported`; there is no
-  `inline`/`compute_at` yet.
-- Interpreter is serial; `parallel` only affects generated C.
-- C kernels keep their shared-library mapping alive for the process lifetime
-  (unloading a libgomp-backed library can crash); temporary source files are
-  removed after compilation unless `LUMA_TVM_KEEP_SOURCE` is set.
-- `CompileOptions` defaults: `$LUMA_TVM_CC` or `cc`, `-O3`, no
-  `-march=native`; OpenMP is used when the kernel has parallel/vectorized
-  loops and falls back to a serial build if compilation fails.
+- Static shapes, contiguous kernel layout. Non-contiguous luma inputs are
+  materialized before the call.
+- Boundary dtypes: F32, I32, Bool. The IR also has I64 (indices/scalars) and
+  rejects F16 in C codegen. F64 / U8 / U32 need additional `DataType` variants
+  in luma-tvm and are not wired yet.
+- Scalar parameters are only reachable through `CompiledKernel::invoke_raw`;
+  `CpuBackend::execute` takes `DynTensor`s and rejects them.
+- TE lowering produces a single output. The runtime/ABI already supports
+  multiple written parameters in a hand-built TIR function.
+- Unix-like platforms only; uses the system `cc` (`$LUMA_TVM_CC` overrides it).
+  Each compiled kernel intentionally leaks its shared-library mapping for the
+  process lifetime (unloading a libgomp-backed DSO can crash).
+- Out-of-memory inside a generated kernel calls `abort()`; the raw ABI has no
+  status channel.
+- The TIR interpreter is not implemented yet (`runtime/interpret` is empty).
 
 ## Tests
 
 ```sh
 cargo test -p luma-tvm
+cargo test -p luma-tvm --features cpu
+LUMA_TVM_REQUIRE_CC=1 cargo test -p luma-tvm --features cpu
 ```
 
-75 tests cover the IR, interpreter, TE operators, schedule transformations,
-randomized comparisons against `luma_cpu::Cpu`, and the C backend.
+The C-compiler-dependent tests skip with a message when `cc` is unavailable;
+`LUMA_TVM_REQUIRE_CC=1` turns that skip into a failure.
 
 ## License
 

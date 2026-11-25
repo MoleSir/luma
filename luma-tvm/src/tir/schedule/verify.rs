@@ -13,9 +13,9 @@ impl Schedule {
         let mut block_names = HashSet::new();
         let mut scope: HashSet<VarId> = self.params.iter().map(|param| param.id).collect();
 
-        self.verify_node(self.arena.root, None, &mut seen, &mut block_names, &mut scope)?;
+        self.verify_node(self.graph.root, None, &mut seen, &mut block_names, &mut scope)?;
 
-        for (id, node) in self.arena.nodes.iter().enumerate() {
+        for (id, node) in self.graph.nodes.iter().enumerate() {
             if node.is_some() && !seen.contains(&id) {
                 return Err(TirError::MalformedIr(format!("node {id} is unreachable")));
             }
@@ -157,7 +157,7 @@ impl Schedule {
     pub(crate) fn add_predicate(&mut self, id: NodeId, cond: &Expr) -> TirResult<()> {
         let mut children = Vec::new();
         {
-            let node = self.arena.node_mut(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))?;
+            let node = self.graph.node_mut(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))?;
             match &mut node.stmt {
                 arena::Stmt::Seq(ids) => children = ids.clone(),
                 arena::Stmt::For(for_) => children.push(for_.body),

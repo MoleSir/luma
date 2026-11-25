@@ -1,5 +1,7 @@
 use super::{ReduceKind, TeError, TeExpr, TeResult, Tensor, TensorId, TensorOp};
-use crate::tir::{BinaryOp, Block, BlockRealize, Buffer, DataType, Expr, For, ForKind, IterType, IterVar, PrimFunc, PrimFuncBuilder, Stmt, Var};
+use crate::tir::{
+    BinaryOp, Block, BlockRealize, Buffer, DataType, Expr, For, ForKind, IterType, IterVar, PrimFunc, PrimFuncBuilder, Stmt, Var,
+};
 use std::collections::{HashMap, HashSet};
 
 /// 从单个 output Tensor 出发，lower 出一个 PrimFunc。
@@ -98,8 +100,7 @@ impl<'a> Lowering<'a> {
             if self.used_names.contains("root") {
                 return Err(TeError::DuplicateName("root".to_string()));
             }
-            let root =
-                Block { name: "root".to_string(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
+            let root = Block { name: "root".to_string(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
             Stmt::BlockRealize(BlockRealize { iter_values: Vec::new(), predicate: Expr::BoolImm(true), block: Box::new(root) })
         };
 
@@ -486,10 +487,8 @@ mod tests {
         let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
         let k1 = reduce_axis("k1", 4);
         let k2 = reduce_axis("k2", 4);
-        let c = compute(vec![4], "C", |axes| {
-            sum(a.at([&axes[0], &k1.var]), k1.clone()) + sum(a.at([&axes[0], &k2.var]), k2.clone())
-        })
-        .unwrap();
+        let c =
+            compute(vec![4], "C", |axes| sum(a.at([&axes[0], &k1.var]), k1.clone()) + sum(a.at([&axes[0], &k2.var]), k2.clone())).unwrap();
 
         let func = lower(&c).unwrap();
         let text = func.to_string();

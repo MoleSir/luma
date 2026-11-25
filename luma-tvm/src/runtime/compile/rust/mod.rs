@@ -89,8 +89,6 @@ pub struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     fn new(func: &'a PrimFunc) -> Self {
-        let mut written = HashSet::new();
-        collect_written(&func.body, &mut written);
         Self {
             func,
             out: String::new(),
@@ -100,7 +98,7 @@ impl<'a> Printer<'a> {
             vars: HashMap::new(),
             buffers: HashMap::new(),
             active_buffers: Vec::new(),
-            written,
+            written: func.body.written_buffers(),
         }
     }
 
@@ -480,27 +478,6 @@ fn sanitize_ident(name: &str) -> String {
         out.insert(0, '_');
     }
     out
-}
-
-fn collect_written(stmt: &Stmt, written: &mut HashSet<BufferId>) {
-    match stmt {
-        Stmt::Seq(stmts) => {
-            for stmt in stmts {
-                collect_written(stmt, written);
-            }
-        }
-        Stmt::For(for_) => collect_written(&for_.body, written),
-        Stmt::BlockRealize(br) => {
-            collect_written(&br.block.body, written);
-            if let Some(init) = &br.block.init {
-                collect_written(init, written);
-            }
-        }
-        Stmt::BufferStore(store) => {
-            written.insert(store.buffer);
-        }
-        Stmt::Evaluate(_) => {}
-    }
 }
 
 #[cfg(test)]

@@ -50,11 +50,14 @@ impl Default for TensorId {
 
 #[derive(Clone)]
 pub struct Tensor {
+    /// Te 层次的 Tensor 只是一张不可变的图，表示这个 Tensor 如何得到（计算/输入）
     pub(crate) op: Rc<TensorOp>,
 }
 
 pub enum TensorOp {
+    /// 由输入得到的 Tensor
     Placeholder(Placeholder),
+    /// 由计算得到的 Tensor
     Compute(Compute),
 }
 
@@ -253,9 +256,9 @@ fn promote_dtype(lhs: DataType, rhs: DataType) -> TeResult<DataType> {
     }
 }
 
-// -----------------------------------------------------------------------------
+// =============================================================================
 // Conversions and operators
-// -----------------------------------------------------------------------------
+// =============================================================================
 
 impl From<VarId> for TeExpr {
     fn from(id: VarId) -> Self {

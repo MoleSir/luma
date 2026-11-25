@@ -24,9 +24,9 @@ where
     stmt
 }
 
-// -----------------------------------------------------------------------------
+// =============================================================================
 // Block builder with automatic read/write region inference
-// -----------------------------------------------------------------------------
+// =============================================================================
 
 pub struct BlockBuilder {
     // (block axis, iter_value)
@@ -110,9 +110,9 @@ impl Default for BlockBuilder {
     }
 }
 
-// -----------------------------------------------------------------------------
+// =============================================================================
 // Function builder
-// -----------------------------------------------------------------------------
+// =============================================================================
 
 pub struct PrimFuncBuilder {
     name: String,
@@ -175,17 +175,15 @@ impl PrimFuncBuilder {
             self.buffers.entry(id).or_insert(buffer);
         }
 
-        self.attrs
-            .entry("global_symbol".to_string())
-            .or_insert_with(|| AttrValue::String(self.name.clone()));
+        self.attrs.entry("global_symbol".to_string()).or_insert_with(|| AttrValue::String(self.name.clone()));
 
         PrimFunc { params: self.params, buffer_map: self.buffer_map, buffers: self.buffers, attrs: self.attrs, body }
     }
 }
 
-// -----------------------------------------------------------------------------
+// =============================================================================
 // Tests
-// -----------------------------------------------------------------------------
+// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -227,9 +225,7 @@ mod tests {
             let vi = builder.spatial_axis("vi", 128, i);
             let vj = builder.spatial_axis("vj", 128, j);
             let vk = builder.reduce_axis("vk", 128, k);
-            builder
-                .init(c.store([&vi, &vj], 0.0f32))
-                .body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
+            builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
             builder.build("C").unwrap()
         });
 

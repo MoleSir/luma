@@ -355,15 +355,20 @@ impl Expr {
         Expr::Cast { dtype, value: Box::new(self) }
     }
 
+    /// 将 self 中可能存在的 Var 根据 map 进行替换
+    /// 例如 Add(Var(var1), Var(var2))，map 中 { var1: expr1, var2: expr2 } => Add(expr1, expr2)
     pub fn substitute(&self, map: &HashMap<VarId, Expr>) -> Self {
         match self {
             Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) => self.clone(),
             Expr::Var(id) => map.get(id).cloned().unwrap_or_else(|| self.clone()),
             Expr::BufferLoad { buffer, dtype, indices } => {
-                Expr::BufferLoad { buffer: *buffer, dtype: *dtype, indices: indices.iter().map(|index| index.substitute(map)).collect() }
+                let indices = indices.iter().map(|index| index.substitute(map)).collect();
+                Expr::BufferLoad { buffer: *buffer, dtype: *dtype, indices }
             }
             Expr::Binary { op, lhs, rhs } => {
-                Expr::Binary { op: *op, lhs: Box::new(lhs.substitute(map)), rhs: Box::new(rhs.substitute(map)) }
+                let lhs = lhs.substitute(map);
+                let rhs = rhs.substitute(map);
+                Expr::Binary { op: *op, lhs: Box::new(lhs), rhs: Box::new(rhs) }
             }
             Expr::Unary { op, value } => Expr::Unary { op: *op, value: Box::new(value.substitute(map)) },
             Expr::Cmp { op, lhs, rhs } => Expr::Cmp { op: *op, lhs: Box::new(lhs.substitute(map)), rhs: Box::new(rhs.substitute(map)) },
