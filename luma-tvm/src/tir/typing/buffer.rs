@@ -23,9 +23,9 @@ impl Buffer {
         if indices.len() != self.shape.len() {
             return Err(TirError::IndexCountMismatch { buffer: self.name.clone(), expected: self.shape.len(), got: indices.len() });
         }
-        let mut offset = Expr::int64(0);
+        let mut offset = Expr::index(0);
         for (index, &stride) in indices.iter().zip(&self.shape) {
-            offset = offset + Expr::int64(stride as i64) * index;
+            offset = offset + Expr::index(stride) * index;
         }
         Ok(offset)
     }

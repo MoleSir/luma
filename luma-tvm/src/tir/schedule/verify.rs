@@ -107,7 +107,7 @@ impl Schedule {
 
     fn collect_free_vars(expr: &Expr, out: &mut HashSet<VarId>) {
         match expr {
-            Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) => {}
+            Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) => {}
             Expr::Var(id) => {
                 out.insert(*id);
             }

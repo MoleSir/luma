@@ -187,7 +187,7 @@ fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
     let mut builder = PrimFuncBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
-    let n = builder.scalar_param("n", DataType::Int64);
+    let n = builder.scalar_param("n", DataType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let kernel = CompiledKernel::compile(&builder.finish(body)).unwrap();
 

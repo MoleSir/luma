@@ -1,6 +1,7 @@
 use super::{ReduceKind, TeError, TeExpr, TeResult, Tensor, TensorId, TensorOp};
 use crate::tir::{
-    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr, ForKind, ForStmt, IterType, IterVar, PrimFunc, PrimFuncBuilder, Stmt, Var,
+    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr, FloatDType, ForKind, ForStmt, IntDType, IterType, IterVar, PrimFunc,
+    PrimFuncBuilder, Stmt, Var,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -190,8 +191,9 @@ impl<'a> Lowering<'a> {
         match expr {
             TeExpr::IntImm { dtype, value } => Ok(LoweredExpr::new(Expr::IntImm { dtype: *dtype, value: *value })),
             TeExpr::FloatImm { dtype, value } => Ok(LoweredExpr::new(Expr::FloatImm { dtype: *dtype, value: *value })),
+            TeExpr::Index(value) => Ok(LoweredExpr::new(Expr::Index(*value))),
             TeExpr::BoolImm(value) => Ok(LoweredExpr::new(Expr::BoolImm(*value))),
-            TeExpr::Var(id) => Ok(LoweredExpr::new(Expr::Var(*id))),
+            TeExpr::Var { id, .. } => Ok(LoweredExpr::new(Expr::Var(*id))),
             TeExpr::Load { tensor, indices } => {
                 let buffer = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| TeError::UnknownTensor(tensor.name().to_string()))?;
                 if indices.len() != tensor.shape().len() {
@@ -350,20 +352,24 @@ fn wrap_block(block: Block) -> Stmt {
 fn reduce_identity(kind: ReduceKind, dtype: DataType) -> TeResult<Expr> {
     match kind {
         ReduceKind::Sum => match dtype {
-            DataType::Int32 | DataType::Int64 => Ok(Expr::IntImm { dtype, value: 0 }),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype, value: 0.0 }),
+            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: 0 }),
+            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: 0 }),
+            DataType::Index => Ok(Expr::Index(0)),
+            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: 0.0 }),
             _ => Err(TeError::Unsupported(format!("reduce sum identity for dtype {dtype}"))),
         },
         ReduceKind::Max => match dtype {
-            DataType::Int32 => Ok(Expr::IntImm { dtype, value: i32::MIN as i64 }),
-            DataType::Int64 => Ok(Expr::IntImm { dtype, value: i64::MIN }),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype, value: f64::NEG_INFINITY }),
+            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: i32::MIN as i64 }),
+            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: i64::MIN }),
+            DataType::Index => Ok(Expr::Index(0)),
+            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: f64::NEG_INFINITY }),
             _ => Err(TeError::Unsupported(format!("reduce max identity for dtype {dtype}"))),
         },
         ReduceKind::Min => match dtype {
-            DataType::Int32 => Ok(Expr::IntImm { dtype, value: i32::MAX as i64 }),
-            DataType::Int64 => Ok(Expr::IntImm { dtype, value: i64::MAX }),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype, value: f64::INFINITY }),
+            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: i32::MAX as i64 }),
+            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: i64::MAX }),
+            DataType::Index => Ok(Expr::Index(i64::MAX as usize)),
+            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: f64::INFINITY }),
             _ => Err(TeError::Unsupported(format!("reduce min identity for dtype {dtype}"))),
         },
     }

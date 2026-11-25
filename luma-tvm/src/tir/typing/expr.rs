@@ -1,4 +1,4 @@
-use crate::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, UnaryOp, Var, VarId};
+use crate::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, FloatDType, IntDType, UnaryOp, Var, VarId};
 use std::{
     collections::HashMap,
     ops::{Add, Div, Mul, Neg, Sub},
@@ -30,31 +30,31 @@ impl From<bool> for Expr {
 
 impl From<i32> for Expr {
     fn from(value: i32) -> Self {
-        Expr::int(DataType::Int32, value as i64)
+        Expr::int(IntDType::I32, value as i64)
     }
 }
 
 impl From<i64> for Expr {
     fn from(value: i64) -> Self {
-        Expr::int(DataType::Int64, value)
+        Expr::int(IntDType::I64, value)
     }
 }
 
 impl From<usize> for Expr {
     fn from(value: usize) -> Self {
-        Expr::int(DataType::Int64, value as i64)
+        Expr::Index(value)
     }
 }
 
 impl From<f32> for Expr {
     fn from(value: f32) -> Self {
-        Expr::float(DataType::Float32, value as f64)
+        Expr::float(FloatDType::F32, value as f64)
     }
 }
 
 impl From<f64> for Expr {
     fn from(value: f64) -> Self {
-        Expr::float(DataType::Float32, value)
+        Expr::float(FloatDType::F32, value)
     }
 }
 
@@ -327,24 +327,28 @@ impl Expr {
         Expr::Var(var.id)
     }
 
-    pub fn int(dtype: DataType, value: i64) -> Expr {
+    pub fn int(dtype: IntDType, value: i64) -> Expr {
         Expr::IntImm { dtype, value }
     }
 
-    pub fn float(dtype: DataType, value: f64) -> Expr {
+    pub fn float(dtype: FloatDType, value: f64) -> Expr {
         Expr::FloatImm { dtype, value }
     }
 
     pub fn int32(value: i64) -> Expr {
-        Expr::int(DataType::Int32, value)
+        Expr::int(IntDType::I32, value)
     }
 
     pub fn int64(value: i64) -> Expr {
-        Expr::int(DataType::Int64, value)
+        Expr::int(IntDType::I64, value)
+    }
+
+    pub fn index(value: usize) -> Expr {
+        Expr::Index(value)
     }
 
     pub fn float32(value: f64) -> Expr {
-        Expr::float(DataType::Float32, value)
+        Expr::float(FloatDType::F32, value)
     }
 
     pub fn boolean(value: bool) -> Expr {
@@ -442,7 +446,7 @@ impl Expr {
     /// 例如 Add(Var(var1), Var(var2))，map 中 { var1: expr1, var2: expr2 } => Add(expr1, expr2)
     pub fn substitute(&self, map: &HashMap<VarId, Expr>) -> Self {
         match self {
-            Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) => self.clone(),
+            Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) => self.clone(),
             Expr::Var(id) => map.get(id).cloned().unwrap_or_else(|| self.clone()),
             Expr::BufferLoad { buffer, indices } => {
                 let indices = indices.iter().map(|index| index.substitute(map)).collect();
@@ -534,7 +538,7 @@ pub fn floormod(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
 pub fn ceildiv(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
     let lhs = lhs.into();
     let rhs = rhs.into();
-    (lhs + rhs.clone() - Expr::int64(1)) / rhs
+    (lhs + rhs.clone() - Expr::index(1)) / rhs
 }
 
 #[cfg(test)]
@@ -543,25 +547,25 @@ mod tests {
 
     #[test]
     fn expr_constructors() {
-        let i = Var::new("i", DataType::Int64);
+        let i = Var::new("i", DataType::Index);
         assert_eq!(i.expr(), Expr::Var(i.id));
         assert_eq!(Expr::var(&i), Expr::Var(i.id));
-        assert_eq!(Expr::int(DataType::Int32, 3), Expr::IntImm { dtype: DataType::Int32, value: 3 });
-        assert_eq!(Expr::float(DataType::Float32, 0.5), Expr::FloatImm { dtype: DataType::Float32, value: 0.5 });
-        assert_eq!(Expr::from(32usize), Expr::IntImm { dtype: DataType::Int64, value: 32 });
+        assert_eq!(Expr::int(IntDType::I32, 3), Expr::IntImm { dtype: IntDType::I32, value: 3 });
+        assert_eq!(Expr::float(FloatDType::F32, 0.5), Expr::FloatImm { dtype: FloatDType::F32, value: 0.5 });
+        assert_eq!(Expr::from(32usize), Expr::Index(32));
     }
 
     #[test]
     fn convenience_constructors() {
         let buffer = crate::tir::Buffer::new("B", [4], DataType::Float32);
-        let i = Var::int64("i");
+        let i = Var::index("i");
         let load = Expr::load(&buffer, [&i]);
         assert!(matches!(load, Expr::BufferLoad { .. }));
 
         let sum = load.add(1.0f32).mul(2.0f32);
         assert!(matches!(sum, Expr::Binary { op: BinaryOp::Mul, .. }));
 
-        let cmp = Expr::int64(1).lt(Expr::int64(2));
+        let cmp = Expr::index(1).lt(Expr::index(2));
         assert!(matches!(cmp, Expr::Cmp { op: CmpOp::Lt, .. }));
 
         let logic = cmp.and(Expr::boolean(true));
@@ -573,8 +577,8 @@ mod tests {
 
     #[test]
     fn var_and_scalar_operators() {
-        let i = Var::new("i", DataType::Int64);
-        let j = Var::new("j", DataType::Int64);
+        let i = Var::new("i", DataType::Index);
+        let j = Var::new("j", DataType::Index);
 
         let index = &i * 32usize + &j;
         match index {
@@ -587,8 +591,8 @@ mod tests {
 
         assert!(matches!(i.clone() + j.clone(), Expr::Binary { op: BinaryOp::Add, .. }));
         assert!(matches!(-&i, Expr::Unary { op: UnaryOp::Neg, .. }));
-        assert!(matches!(Expr::int64(1) + &j, Expr::Binary { op: BinaryOp::Add, .. }));
-        assert!(matches!(2usize * Expr::int64(3), Expr::Binary { op: BinaryOp::Mul, .. }));
-        assert!(matches!(Expr::int64(1) + &Expr::int64(2), Expr::Binary { op: BinaryOp::Add, .. }));
+        assert!(matches!(Expr::index(1) + &j, Expr::Binary { op: BinaryOp::Add, .. }));
+        assert!(matches!(2usize * Expr::index(3), Expr::Binary { op: BinaryOp::Mul, .. }));
+        assert!(matches!(Expr::index(1) + &Expr::index(2), Expr::Binary { op: BinaryOp::Add, .. }));
     }
 }

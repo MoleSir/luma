@@ -13,6 +13,10 @@ impl Var {
         Var::new(name, DataType::Int64)
     }
 
+    pub fn index(name: impl Into<String>) -> Self {
+        Var::new(name, DataType::Index)
+    }
+
     pub fn float32(name: impl Into<String>) -> Self {
         Var::new(name, DataType::Float32)
     }
@@ -20,12 +24,12 @@ impl Var {
 
 impl IterVar {
     pub fn spatial(name: impl Into<String>, len: usize) -> Self {
-        let var = Var::int64(name);
+        let var = Var::index(name);
         Self { var, len, iter_type: IterType::Spatial }
     }
 
     pub fn reduce(name: impl Into<String>, len: usize) -> Self {
-        let var = Var::int64(name);
+        let var = Var::index(name);
         Self { var, len, iter_type: IterType::Reduce }
     }
 }

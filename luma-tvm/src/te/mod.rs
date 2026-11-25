@@ -38,7 +38,7 @@ where
 }
 
 pub fn reduce_axis(name: impl Into<String>, len: usize) -> IterVar {
-    IterVar { var: Var::int64(name), len, iter_type: IterType::Reduce }
+    IterVar { var: Var::index(name), len, iter_type: IterType::Reduce }
 }
 
 pub fn sum(value: impl Into<TeExpr>, axis: IterVar) -> TeExpr {
@@ -110,15 +110,38 @@ mod tests {
     #[test]
     fn expression_dtype() {
         let (a, b, _) = gemm();
-        let expr = a.at([0i64, 0i64]) * b.at([0i64, 0i64]);
+        let expr = a.at([0usize, 0usize]) * b.at([0usize, 0usize]);
         assert_eq!(expr.dtype().unwrap(), DataType::Float32);
         assert_eq!((expr.clone() + 1.0f32).dtype().unwrap(), DataType::Float32);
     }
 
     #[test]
+    fn vars_and_literals_carry_their_dtype() {
+        let i = Var::index("i");
+        let i_expr: TeExpr = (&i).into();
+        assert_eq!(i_expr.dtype().unwrap(), DataType::Index);
+
+        let f = Var::float32("f");
+        let f_expr: TeExpr = (&f).into();
+        assert_eq!(f_expr.dtype().unwrap(), DataType::Float32);
+
+        let index_imm: TeExpr = 1usize.into();
+        assert_eq!(index_imm.dtype().unwrap(), DataType::Index);
+
+        let i64_imm: TeExpr = 1i64.into();
+        assert_eq!(i64_imm.dtype().unwrap(), DataType::Int64);
+
+        let int_imm: TeExpr = 1i32.into();
+        assert_eq!(int_imm.dtype().unwrap(), DataType::Int32);
+
+        let float_imm: TeExpr = 1.0f32.into();
+        assert_eq!(float_imm.dtype().unwrap(), DataType::Float32);
+    }
+
+    #[test]
     fn dtype_mismatch_is_reported() {
         let (a, _, _) = gemm();
-        let expr = a.at([0i64, 0i64]) + 1i64;
+        let expr = a.at([0usize, 0usize]) + 1i64;
         assert!(matches!(expr.dtype(), Err(TeError::DTypeMismatch { .. })));
     }
 }

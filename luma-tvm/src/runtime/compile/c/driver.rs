@@ -148,7 +148,7 @@ mod tests {
     fn simple_func() -> PrimFunc {
         let mut builder = PrimFuncBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
-        builder.finish(crate::tir::Stmt::Evaluate(a.load([0i64])))
+        builder.finish(crate::tir::Stmt::Evaluate(a.load([0usize])))
     }
 
     #[test]

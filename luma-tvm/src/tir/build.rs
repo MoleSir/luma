@@ -16,7 +16,7 @@ pub fn grid_kind<F, const N: usize>(kind: ForKind, dims: [(&str, usize); N], f: 
 where
     F: FnOnce(&[Var; N]) -> Stmt,
 {
-    let vars: [Var; N] = dims.map(|(name, _)| Var::int64(name));
+    let vars: [Var; N] = dims.map(|(name, _)| Var::index(name));
     let mut stmt = f(&vars);
     for (var, (_, len)) in vars.into_iter().zip(dims).rev() {
         stmt = Stmt::For(ForStmt { kind, var, len, body: Box::new(stmt) });
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn expr_operator_overloads() {
         let (a, _, _) = gemm_buffers();
-        let i = Var::int64("i");
+        let i = Var::index("i");
         let expr = a.load([&i, &i]) * 2.0f32 + 1.0f32;
 
         match expr {

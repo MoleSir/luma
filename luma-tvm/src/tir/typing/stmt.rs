@@ -116,8 +116,8 @@ mod tests {
         let block = Block {
             name: "root".to_string(),
             iter_vars: Vec::new(),
-            body: Box::new(a.store([0i64], 1.0f32)),
-            init: Some(Box::new(b.store([0i64], 2.0f32))),
+            body: Box::new(a.store([0usize], 1.0f32)),
+            init: Some(Box::new(b.store([0usize], 2.0f32))),
             alloc_buffers: Vec::new(),
         };
         let stmt = Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: Expr::boolean(true), block: Box::new(block) });

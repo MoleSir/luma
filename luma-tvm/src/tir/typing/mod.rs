@@ -18,10 +18,44 @@ pub enum DataType {
     Bool,
     Int32,
     Int64,
+    /// The index type (i64): loop variables, block axes and index math.
+    Index,
     Float16,
     Float32,
     /// A pointer/handle, used for buffer parameters.
     Handle,
+}
+
+/// Integer types allowed on an `IntImm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IntDType {
+    I32,
+    I64,
+}
+
+/// Float types allowed on a `FloatImm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FloatDType {
+    F16,
+    F32,
+}
+
+impl IntDType {
+    pub fn to_data_type(self) -> DataType {
+        match self {
+            IntDType::I32 => DataType::Int32,
+            IntDType::I64 => DataType::Int64,
+        }
+    }
+}
+
+impl FloatDType {
+    pub fn to_data_type(self) -> DataType {
+        match self {
+            FloatDType::F16 => DataType::Float16,
+            FloatDType::F32 => DataType::Float32,
+        }
+    }
 }
 
 impl fmt::Display for DataType {
@@ -30,6 +64,7 @@ impl fmt::Display for DataType {
             DataType::Bool => "bool",
             DataType::Int32 => "int32",
             DataType::Int64 => "int64",
+            DataType::Index => "index",
             DataType::Float16 => "float16",
             DataType::Float32 => "float32",
             DataType::Handle => "handle",
@@ -92,16 +127,46 @@ pub enum UnaryOp {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
-    IntImm { dtype: DataType, value: i64 },
-    FloatImm { dtype: DataType, value: f64 },
+    IntImm {
+        dtype: IntDType,
+        value: i64,
+    },
+    FloatImm {
+        dtype: FloatDType,
+        value: f64,
+    },
+    /// Index literal. Stored as `usize`; codegen lowers it to the target index
+    /// type (i64 in C).
+    Index(usize),
     BoolImm(bool),
     Var(VarId),
-    BufferLoad { buffer: BufferId, indices: Vec<Expr> },
-    Binary { op: BinaryOp, lhs: Box<Expr>, rhs: Box<Expr> },
-    Unary { op: UnaryOp, value: Box<Expr> },
-    Cmp { op: CmpOp, lhs: Box<Expr>, rhs: Box<Expr> },
-    Select { cond: Box<Expr>, true_value: Box<Expr>, false_value: Box<Expr> },
-    Cast { dtype: DataType, value: Box<Expr> },
+    BufferLoad {
+        buffer: BufferId,
+        indices: Vec<Expr>,
+    },
+    Binary {
+        op: BinaryOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Unary {
+        op: UnaryOp,
+        value: Box<Expr>,
+    },
+    Cmp {
+        op: CmpOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Select {
+        cond: Box<Expr>,
+        true_value: Box<Expr>,
+        false_value: Box<Expr>,
+    },
+    Cast {
+        dtype: DataType,
+        value: Box<Expr>,
+    },
 }
 
 // =============================================================================

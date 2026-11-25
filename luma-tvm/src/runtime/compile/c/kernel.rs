@@ -234,7 +234,7 @@ mod tests {
     fn no_output_kernel_has_no_outputs() {
         let mut builder = PrimFuncBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
-        let func = builder.finish(crate::tir::Stmt::Evaluate(a.load([0i64])));
+        let func = builder.finish(crate::tir::Stmt::Evaluate(a.load([0usize])));
         let plan = KernelPlan::new(&func).unwrap();
         assert_eq!(plan.output_count(), 0);
     }

@@ -82,6 +82,7 @@ impl Printer {
         let (text, prec) = match expr {
             Expr::IntImm { value, .. } => (value.to_string(), PREC_ATOM),
             Expr::FloatImm { value, .. } => (format!("{value:?}"), PREC_ATOM),
+            Expr::Index(value) => (value.to_string(), PREC_ATOM),
             Expr::BoolImm(value) => ((if *value { "True" } else { "False" }).to_string(), PREC_ATOM),
             Expr::Var(id) => (self.var_name(*id), PREC_ATOM),
             Expr::BufferLoad { buffer, indices, .. } => {

@@ -1,6 +1,6 @@
 use super::{TeError, TeResult};
 use crate::id::define_id;
-use crate::tir::{BinaryOp, CmpOp, DataType, IterVar, UnaryOp, Var, VarId};
+use crate::tir::{BinaryOp, CmpOp, DataType, FloatDType, IntDType, IterVar, UnaryOp, Var, VarId};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -16,10 +16,11 @@ pub enum ReduceKind {
 
 #[derive(Clone, Debug)]
 pub enum TeExpr {
-    IntImm { dtype: DataType, value: i64 },
-    FloatImm { dtype: DataType, value: f64 },
+    IntImm { dtype: IntDType, value: i64 },
+    FloatImm { dtype: FloatDType, value: f64 },
+    Index(usize),
     BoolImm(bool),
-    Var(VarId),
+    Var { id: VarId, dtype: DataType },
     Load { tensor: Tensor, indices: Vec<TeExpr> },
     Binary { op: BinaryOp, lhs: Box<TeExpr>, rhs: Box<TeExpr> },
     Unary { op: UnaryOp, value: Box<TeExpr> },
@@ -149,7 +150,7 @@ impl TeExpr {
 
     fn collect_inputs_into(&self, inputs: &mut Vec<Tensor>, seen: &mut HashSet<TensorId>) {
         match self {
-            TeExpr::IntImm { .. } | TeExpr::FloatImm { .. } | TeExpr::BoolImm(_) | TeExpr::Var(_) => {}
+            TeExpr::IntImm { .. } | TeExpr::FloatImm { .. } | TeExpr::Index(_) | TeExpr::BoolImm(_) | TeExpr::Var { .. } => {}
             TeExpr::Load { tensor, indices } => {
                 if seen.insert(tensor.id()) {
                     inputs.push(tensor.clone());
@@ -188,7 +189,7 @@ impl TeExpr {
 
     fn collect_reduce_axes_into(&self, axes: &mut Vec<IterVar>, seen: &mut HashSet<VarId>) {
         match self {
-            TeExpr::IntImm { .. } | TeExpr::FloatImm { .. } | TeExpr::BoolImm(_) | TeExpr::Var(_) => {}
+            TeExpr::IntImm { .. } | TeExpr::FloatImm { .. } | TeExpr::Index(_) | TeExpr::BoolImm(_) | TeExpr::Var { .. } => {}
             TeExpr::Load { indices, .. } => {
                 for index in indices {
                     index.collect_reduce_axes_into(axes, seen);
@@ -222,9 +223,11 @@ impl TeExpr {
 
     pub fn dtype(&self) -> TeResult<DataType> {
         match self {
-            TeExpr::IntImm { dtype, .. } | TeExpr::FloatImm { dtype, .. } => Ok(*dtype),
+            TeExpr::IntImm { dtype, .. } => Ok(dtype.to_data_type()),
+            TeExpr::FloatImm { dtype, .. } => Ok(dtype.to_data_type()),
+            TeExpr::Index(_) => Ok(DataType::Index),
             TeExpr::BoolImm(_) => Ok(DataType::Bool),
-            TeExpr::Var(_) => Ok(DataType::Int64),
+            TeExpr::Var { dtype, .. } => Ok(*dtype),
             TeExpr::Load { tensor, .. } => tensor.dtype(),
             TeExpr::Binary { op, lhs, rhs } => match op {
                 BinaryOp::And | BinaryOp::Or => Ok(DataType::Bool),
@@ -245,6 +248,7 @@ fn promote_dtype(lhs: DataType, rhs: DataType) -> TeResult<DataType> {
     }
     match (lhs, rhs) {
         (DataType::Int32, DataType::Int64) | (DataType::Int64, DataType::Int32) => Ok(DataType::Int64),
+        (DataType::Int32, DataType::Index) | (DataType::Index, DataType::Int32) => Ok(DataType::Index),
         (DataType::Float16, DataType::Float32) | (DataType::Float32, DataType::Float16) => Ok(DataType::Float32),
         _ => Err(TeError::DTypeMismatch { lhs, rhs }),
     }
@@ -254,21 +258,15 @@ fn promote_dtype(lhs: DataType, rhs: DataType) -> TeResult<DataType> {
 // Conversions and operators
 // =============================================================================
 
-impl From<VarId> for TeExpr {
-    fn from(id: VarId) -> Self {
-        TeExpr::Var(id)
-    }
-}
-
 impl From<&Var> for TeExpr {
     fn from(var: &Var) -> Self {
-        TeExpr::Var(var.id)
+        TeExpr::Var { id: var.id, dtype: var.dtype }
     }
 }
 
 impl From<Var> for TeExpr {
     fn from(var: Var) -> Self {
-        TeExpr::Var(var.id)
+        TeExpr::Var { id: var.id, dtype: var.dtype }
     }
 }
 
@@ -280,31 +278,31 @@ impl From<bool> for TeExpr {
 
 impl From<i32> for TeExpr {
     fn from(value: i32) -> Self {
-        TeExpr::IntImm { dtype: DataType::Int32, value: value as i64 }
+        TeExpr::IntImm { dtype: IntDType::I32, value: value as i64 }
     }
 }
 
 impl From<i64> for TeExpr {
     fn from(value: i64) -> Self {
-        TeExpr::IntImm { dtype: DataType::Int64, value }
+        TeExpr::IntImm { dtype: IntDType::I64, value }
     }
 }
 
 impl From<usize> for TeExpr {
     fn from(value: usize) -> Self {
-        TeExpr::IntImm { dtype: DataType::Int64, value: value as i64 }
+        TeExpr::Index(value)
     }
 }
 
 impl From<f32> for TeExpr {
     fn from(value: f32) -> Self {
-        TeExpr::FloatImm { dtype: DataType::Float32, value: value as f64 }
+        TeExpr::FloatImm { dtype: FloatDType::F32, value: value as f64 }
     }
 }
 
 impl From<f64> for TeExpr {
     fn from(value: f64) -> Self {
-        TeExpr::FloatImm { dtype: DataType::Float32, value }
+        TeExpr::FloatImm { dtype: FloatDType::F32, value }
     }
 }
 

@@ -271,7 +271,7 @@ fn rejects_scalar_params_and_missing_outputs() {
 
     let mut builder = PrimFuncBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
-    let func = builder.finish(Stmt::Evaluate(a.load([0i64])));
+    let func = builder.finish(Stmt::Evaluate(a.load([0usize])));
     assert!(matches!(CpuBackend::compile(&func, &cpu), Err(CCompileError::NoOutputs)));
 }
 

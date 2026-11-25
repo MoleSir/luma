@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, ForKind, ForStmt, IterType, PrimFunc, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, IntDType, IterType, PrimFunc,
+    Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -323,6 +324,7 @@ impl<'a> Printer<'a> {
         match expr {
             Expr::IntImm { dtype, value } => int_literal(*dtype, *value),
             Expr::FloatImm { dtype, value } => float_literal(*dtype, *value),
+            Expr::Index(value) => Ok(format!("{}i64", value)),
             Expr::BoolImm(value) => Ok(if *value { "true".to_string() } else { "false".to_string() }),
             Expr::Var(id) => self.vars.get(id).map(|info| info.name.clone()).ok_or(RustError::UnknownVar(*id)),
             Expr::BufferLoad { buffer, indices, .. } => {
@@ -386,6 +388,7 @@ fn rust_elem_type(dtype: DataType) -> RustResult<&'static str> {
         DataType::Bool => Ok("bool"),
         DataType::Int32 => Ok("i32"),
         DataType::Int64 => Ok("i64"),
+        DataType::Index => Ok("i64"),
         DataType::Float16 => Err(RustError::UnsupportedDtype(dtype)),
         DataType::Float32 => Ok("f32"),
         DataType::Handle => Ok("*mut std::ffi::c_void"),
@@ -396,30 +399,28 @@ fn rust_scalar_type(dtype: DataType) -> RustResult<&'static str> {
     rust_elem_type(dtype)
 }
 
-fn int_literal(dtype: DataType, value: i64) -> RustResult<String> {
+fn int_literal(dtype: IntDType, value: i64) -> RustResult<String> {
     match dtype {
-        DataType::Int32 => {
+        IntDType::I32 => {
             if value == i32::MIN as i64 {
                 Ok("i32::MIN".to_string())
             } else {
                 Ok(format!("{}i32", value))
             }
         }
-        DataType::Int64 => {
+        IntDType::I64 => {
             if value == i64::MIN {
                 Ok("i64::MIN".to_string())
             } else {
                 Ok(format!("{}i64", value))
             }
         }
-        DataType::Bool => Ok(if value != 0 { "true".to_string() } else { "false".to_string() }),
-        _ => Err(RustError::UnsupportedDtype(dtype)),
     }
 }
 
-fn float_literal(dtype: DataType, value: f64) -> RustResult<String> {
+fn float_literal(dtype: FloatDType, value: f64) -> RustResult<String> {
     match dtype {
-        DataType::Float32 => {
+        FloatDType::F32 => {
             if value.is_nan() {
                 Ok("f32::NAN".to_string())
             } else if value.is_infinite() {
@@ -428,7 +429,7 @@ fn float_literal(dtype: DataType, value: f64) -> RustResult<String> {
                 Ok(format!("{:?}f32", value))
             }
         }
-        _ => Err(RustError::UnsupportedDtype(dtype)),
+        FloatDType::F16 => Err(RustError::UnsupportedDtype(DataType::Float16)),
     }
 }
 
@@ -437,6 +438,7 @@ fn zero_literal(dtype: DataType) -> RustResult<&'static str> {
         DataType::Bool => Ok("false"),
         DataType::Int32 => Ok("0i32"),
         DataType::Int64 => Ok("0i64"),
+        DataType::Index => Ok("0i64"),
         DataType::Float16 => Err(RustError::UnsupportedDtype(dtype)),
         DataType::Float32 => Ok("0.0f32"),
         DataType::Handle => Ok("std::ptr::null_mut()"),
@@ -529,7 +531,7 @@ mod tests {
     #[test]
     fn lowers_scalar_param() {
         let mut func_builder = PrimFuncBuilder::new("main");
-        let n = func_builder.scalar_param("n", DataType::Int64);
+        let n = func_builder.scalar_param("n", DataType::Index);
         let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
         let out = generate_rust(&func).unwrap();
         assert!(out.source.contains(": i64"));
@@ -539,7 +541,7 @@ mod tests {
     fn rejects_unsupported_dtype() {
         let mut func_builder = PrimFuncBuilder::new("main");
         let _a = func_builder.param("A", [2, 2], DataType::Float16);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::int64(0)));
+        let func = func_builder.finish(Stmt::Evaluate(Expr::index(0)));
         assert!(matches!(generate_rust(&func), Err(RustError::UnsupportedDtype(DataType::Float16))));
     }
 
@@ -547,7 +549,7 @@ mod tests {
     fn rejects_wrong_index_count() {
         let mut func_builder = PrimFuncBuilder::new("main");
         let a = func_builder.param("A", [2, 2], DataType::Float32);
-        let func = func_builder.finish(Stmt::Evaluate(a.load([0i64])));
+        let func = func_builder.finish(Stmt::Evaluate(a.load([0usize])));
         assert!(matches!(generate_rust(&func), Err(RustError::IndexCountMismatch { .. })));
     }
 }

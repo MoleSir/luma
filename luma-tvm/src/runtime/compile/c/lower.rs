@@ -1,6 +1,7 @@
 use super::error::{CCompileError, CCompileResult};
 use crate::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, ForKind, ForStmt, IterType, PrimFunc, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, IntDType, IterType, PrimFunc,
+    Stmt, UnaryOp, VarId,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -339,6 +340,7 @@ impl<'a> Printer<'a> {
         match expr {
             Expr::IntImm { dtype, value } => int_literal(*dtype, *value),
             Expr::FloatImm { dtype, value } => float_literal(*dtype, *value),
+            Expr::Index(value) => Ok(format!("{}LL", value)),
             Expr::BoolImm(value) => Ok(if *value { "true".to_string() } else { "false".to_string() }),
             Expr::Var(id) => self.vars.get(id).map(|info| info.name.clone()).ok_or(CCompileError::UnknownVar(*id)),
             Expr::BufferLoad { buffer, indices, .. } => {
@@ -396,24 +398,23 @@ fn c_type(dtype: DataType) -> CCompileResult<&'static str> {
         DataType::Bool => Ok("bool"),
         DataType::Int32 => Ok("int32_t"),
         DataType::Int64 => Ok("int64_t"),
+        DataType::Index => Ok("int64_t"),
         DataType::Float16 => Err(CCompileError::UnsupportedDtype(dtype)),
         DataType::Float32 => Ok("float"),
         DataType::Handle => Ok("void*"),
     }
 }
 
-fn int_literal(dtype: DataType, value: i64) -> CCompileResult<String> {
+fn int_literal(dtype: IntDType, value: i64) -> CCompileResult<String> {
     match dtype {
-        DataType::Int32 => Ok(format!("{}", value)),
-        DataType::Int64 => Ok(format!("{}LL", value)),
-        DataType::Bool => Ok(if value != 0 { "true".to_string() } else { "false".to_string() }),
-        _ => Err(CCompileError::UnsupportedDtype(dtype)),
+        IntDType::I32 => Ok(format!("{}", value)),
+        IntDType::I64 => Ok(format!("{}LL", value)),
     }
 }
 
-fn float_literal(dtype: DataType, value: f64) -> CCompileResult<String> {
+fn float_literal(dtype: FloatDType, value: f64) -> CCompileResult<String> {
     match dtype {
-        DataType::Float32 => {
+        FloatDType::F32 => {
             if value.is_nan() {
                 Ok("NAN".to_string())
             } else if value.is_infinite() {
@@ -422,7 +423,7 @@ fn float_literal(dtype: DataType, value: f64) -> CCompileResult<String> {
                 Ok(format!("{:?}f", value))
             }
         }
-        _ => Err(CCompileError::UnsupportedDtype(dtype)),
+        FloatDType::F16 => Err(CCompileError::UnsupportedDtype(DataType::Float16)),
     }
 }
 
@@ -468,6 +469,7 @@ fn dtype_size(dtype: DataType) -> CCompileResult<usize> {
         DataType::Bool => Ok(1),
         DataType::Int32 => Ok(4),
         DataType::Int64 => Ok(8),
+        DataType::Index => Ok(8),
         DataType::Float32 => Ok(4),
         DataType::Float16 | DataType::Handle => Err(CCompileError::UnsupportedDtype(dtype)),
     }
@@ -542,7 +544,7 @@ fn check_stmt_buffers(stmt: &Stmt, declared: &HashSet<BufferId>) -> CCompileResu
 
 fn check_expr_buffers(expr: &Expr, declared: &HashSet<BufferId>) -> CCompileResult<()> {
     match expr {
-        Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::BoolImm(_) | Expr::Var(_) => {}
+        Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) | Expr::Var(_) => {}
         Expr::BufferLoad { buffer, indices, .. } => {
             if !declared.contains(buffer) {
                 return Err(CCompileError::UndeclaredBuffer(*buffer));
@@ -619,7 +621,7 @@ mod tests {
     #[test]
     fn lowers_scalar_param() {
         let mut func_builder = PrimFuncBuilder::new("main");
-        let n = func_builder.scalar_param("n", DataType::Int64);
+        let n = func_builder.scalar_param("n", DataType::Index);
         let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
         let out = generate_c(&func).unwrap();
         assert!(out.source.contains("int64_t v"));
@@ -630,7 +632,7 @@ mod tests {
     fn rejects_unsupported_dtype() {
         let mut func_builder = PrimFuncBuilder::new("main");
         let _a = func_builder.param("A", [2, 2], DataType::Float16);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::int64(0)));
+        let func = func_builder.finish(Stmt::Evaluate(Expr::index(0)));
         assert!(matches!(generate_c(&func), Err(CCompileError::UnsupportedDtype(DataType::Float16))));
     }
 
@@ -638,7 +640,7 @@ mod tests {
     fn rejects_wrong_index_count() {
         let mut func_builder = PrimFuncBuilder::new("main");
         let a = func_builder.param("A", [2, 2], DataType::Float32);
-        let func = func_builder.finish(Stmt::Evaluate(a.load([0i64])));
+        let func = func_builder.finish(Stmt::Evaluate(a.load([0usize])));
         assert!(matches!(generate_c(&func), Err(CCompileError::IndexCountMismatch { .. })));
     }
 
@@ -674,7 +676,7 @@ mod tests {
             let mut block = BlockBuilder::new();
             let vi = block.spatial_axis("vi", 4, i);
             block.alloc_buffer(temp.clone());
-            block.predicate(crate::tir::expr::lt(&vi, 2i64));
+            block.predicate(crate::tir::expr::lt(&vi, 2usize));
             block.body(seq([temp.store([&vi], a.load([&vi]) + 1.0f32), c.store([&vi], temp.load([&vi]) * 2.0f32)]));
             block.build("root").unwrap()
         });
@@ -691,7 +693,7 @@ mod tests {
     fn rejects_reserved_function_name() {
         let mut func_builder = PrimFuncBuilder::new("tir_floordiv");
         let a = func_builder.param("A", [2], DataType::Float32);
-        let func = func_builder.finish(a.store([0i64], 0.0f32));
+        let func = func_builder.finish(a.store([0usize], 0.0f32));
         assert!(matches!(generate_c(&func), Err(CCompileError::ReservedSymbol(_))));
     }
 
@@ -701,7 +703,7 @@ mod tests {
         let mut func_builder = PrimFuncBuilder::new("main");
         let a = func_builder.param("A", [1], DataType::Float32);
         let body =
-            Stmt::For(ForStmt { kind: ForKind::Serial, var: Var::int64("i"), len: usize::MAX, body: Box::new(a.store([0i64], 0.0f32)) });
+            Stmt::For(ForStmt { kind: ForKind::Serial, var: Var::index("i"), len: usize::MAX, body: Box::new(a.store([0usize], 0.0f32)) });
         let func = func_builder.finish(body);
         assert!(matches!(generate_c(&func), Err(CCompileError::BufferTooLarge(_))));
     }
