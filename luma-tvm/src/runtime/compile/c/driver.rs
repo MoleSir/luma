@@ -1,6 +1,6 @@
 use super::error::{CCompileError, CCompileResult};
 use super::lower::{GenerateC, generate_c};
-use crate::tir::PrimFunc;
+use crate::ir::tir::Function;
 use std::ffi::c_void;
 use std::path::PathBuf;
 #[cfg(unix)]
@@ -42,7 +42,7 @@ pub struct CModule {
 }
 
 impl CModule {
-    pub fn compile(func: &PrimFunc, options: &CompileOptions) -> CCompileResult<Self> {
+    pub fn compile(func: &Function, options: &CompileOptions) -> CCompileResult<Self> {
         let generated = generate_c(func)?;
         Self::from_generated(&generated, options)
     }
@@ -143,12 +143,12 @@ impl CModule {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::tir::{DataType, PrimFunc, PrimFuncBuilder};
+    use crate::ir::tir::{DataType, Function, FunctionBuilder};
 
-    fn simple_func() -> PrimFunc {
-        let mut builder = PrimFuncBuilder::new("main");
+    fn simple_func() -> Function {
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
-        builder.finish(crate::tir::Stmt::Evaluate(a.load([0usize])))
+        builder.finish(crate::ir::tir::Stmt::Evaluate(a.load([0usize])))
     }
 
     #[test]

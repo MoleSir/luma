@@ -1,24 +1,24 @@
-use super::{ReduceKind, TeError, TeExpr, TeResult, Tensor, TensorId, TensorOp};
-use crate::tir::{
-    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr, FloatDType, ForKind, ForStmt, IntDType, IterType, IterVar, PrimFunc,
-    PrimFuncBuilder, Stmt, Var,
+use super::{Error, Expr, ReduceKind, Result, Tensor, TensorId, TensorOp};
+use crate::ir::tir::{
+    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr as TirExpr, FloatDType, ForKind, ForStmt, Function, FunctionBuilder, IntDType,
+    IterType, IterVar, Stmt, Var,
 };
 use std::collections::{HashMap, HashSet};
 
-/// 从单个 output Tensor 出发，lower 出一个 PrimFunc。
+/// 从单个 output Tensor 出发，lower 出一个 Function。
 ///
 /// 规则：
 /// - 所有可达 PlaceholderOp 作为输入参数；
-/// - output Tensor 作为输出参数（PrimFunc 没有返回值）；
+/// - output Tensor 作为输出参数（Function 没有返回值）；
 /// - 其余可达 ComputeOp 作为中间 buffer，放在 root block 的 alloc_buffers。
-pub fn lower(output: &Tensor) -> TeResult<PrimFunc> {
+pub fn lower(output: &Tensor) -> Result<Function> {
     let mut lowering = Lowering::new(output);
     lowering.run()
 }
 
 /// 便利函数：lower 后直接包成 TIR Schedule。
-pub fn create_schedule(output: &Tensor) -> TeResult<crate::tir::Schedule> {
-    Ok(crate::tir::Schedule::new(lower(output)?)?)
+pub fn create_schedule(output: &Tensor) -> Result<crate::ir::tir::Schedule> {
+    Ok(crate::ir::tir::Schedule::new(lower(output)?)?)
 }
 
 struct Lowering<'a> {
@@ -47,26 +47,26 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    fn run(&mut self) -> TeResult<PrimFunc> {
+    fn run(&mut self) -> Result<Function> {
         // 按照顺序递归收集 Tensor
         self.collect_order(self.output)?;
 
         // 输出不可以由 place holder 得到
         if matches!(self.output.op(), TensorOp::Placeholder(_)) {
-            return Err(TeError::Unsupported("cannot lower a placeholder tensor".to_string()));
+            return Err(Error::Unsupported("cannot lower a placeholder tensor".to_string()));
         }
 
         // 遍历 tensor 拓扑排序，收集他们的 tensor 名称，不允许出现相同的名字
         let mut names = HashSet::new();
         for tensor in &self.order {
             if !names.insert(tensor.name().to_string()) {
-                return Err(TeError::DuplicateName(tensor.name().to_string()));
+                return Err(Error::DuplicateName(tensor.name().to_string()));
             }
         }
         self.used_names = names;
 
         // 利用 prim func build 创建 tensor
-        let mut func_builder = PrimFuncBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new("main");
 
         // 按照拓扑排序遍历 tensor，每个 tensor 会申请一个 Buffer 和 tensor 对应，得到 self.buffers 映射关系
         for tensor in &self.order {
@@ -99,16 +99,16 @@ impl<'a> Lowering<'a> {
             body
         } else {
             if self.used_names.contains("root") {
-                return Err(TeError::DuplicateName("root".to_string()));
+                return Err(Error::DuplicateName("root".to_string()));
             }
             let root = Block { name: "root".to_string(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
-            Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: Expr::BoolImm(true), block: Box::new(root) })
+            Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: TirExpr::BoolImm(true), block: Box::new(root) })
         };
 
         Ok(func_builder.finish(body))
     }
 
-    fn collect_order(&mut self, tensor: &Tensor) -> TeResult<()> {
+    fn collect_order(&mut self, tensor: &Tensor) -> Result<()> {
         if !self.visited.insert(tensor.id()) {
             return Ok(());
         }
@@ -127,38 +127,38 @@ impl<'a> Lowering<'a> {
     }
 
     // tensor 必须是一个 compute，获取这个 tensor 的计算过程，封装为一个 tir::Stmt
-    fn emit_compute(&mut self, tensor: &Tensor) -> TeResult<Stmt> {
+    fn emit_compute(&mut self, tensor: &Tensor) -> Result<Stmt> {
         let compute = match tensor.op() {
             TensorOp::Compute(compute) => compute,
-            TensorOp::Placeholder(_) => Err(TeError::Unsupported("cannot emit a placeholder as a compute".to_string()))?,
+            TensorOp::Placeholder(_) => Err(Error::Unsupported("cannot emit a placeholder as a compute".to_string()))?,
         };
 
         // 找到 tensor 对应的 Buffer 队形
-        let output = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| TeError::UnknownTensor(tensor.name().to_string()))?;
+        let output = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
 
         // 根据 compute 的计算方法，获取 block 和它前面需要先执行的 stmt
         let (block, prelude) = match &compute.body {
             // Reduce 恰好是整个 compute 的根时，直接把它实现为输出 buffer 的 reduction block。
-            TeExpr::Reduce { kind, value, axis } => {
+            Expr::Reduce { kind, value, axis } => {
                 if axis.iter_type != IterType::Reduce {
-                    return Err(TeError::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
                 }
                 if !value.collect_reduce_axes().is_empty() {
-                    return Err(TeError::Unsupported("nested reduction is not supported".to_string()));
+                    return Err(Error::Unsupported("nested reduction is not supported".to_string()));
                 }
 
                 let mut iter_vars = compute.spatial_axes.clone();
                 iter_vars.push(axis.clone());
-                let spatial_indices: Vec<Expr> = compute.spatial_axes.iter().map(|iter_var| Expr::Var(iter_var.var.id)).collect();
+                let spatial_indices: Vec<TirExpr> = compute.spatial_axes.iter().map(|iter_var| TirExpr::Var(iter_var.var.id)).collect();
 
                 let reduced = self.lower_expr(value, &compute.spatial_axes, tensor.name())?;
                 let loaded = output.load(spatial_indices.clone());
                 let combined = match kind {
-                    ReduceKind::Sum => Expr::Binary { op: BinaryOp::Add, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
-                    ReduceKind::Max => Expr::Binary { op: BinaryOp::Max, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
-                    ReduceKind::Min => Expr::Binary { op: BinaryOp::Min, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Sum => TirExpr::Binary { op: BinaryOp::Add, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Max => TirExpr::Binary { op: BinaryOp::Max, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Min => TirExpr::Binary { op: BinaryOp::Min, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
                 };
-                let identity = reduce_identity(*kind, output.dtype)?;
+                let identity = reduce_identity(*kind, output.dtype())?;
                 let init = output.store(spatial_indices.clone(), identity);
                 let block = Block {
                     name: tensor.name().to_string(),
@@ -172,7 +172,7 @@ impl<'a> Lowering<'a> {
             // 其他情况是逐元素计算。body 内部如果出现 Reduce，lower_expr 会把它物化成临时 buffer 和独立的 block。
             body => {
                 let lowered = self.lower_expr(body, &compute.spatial_axes, tensor.name())?;
-                let indices: Vec<Expr> = compute.spatial_axes.iter().map(|iter_var| Expr::Var(iter_var.var.id)).collect();
+                let indices: Vec<TirExpr> = compute.spatial_axes.iter().map(|iter_var| TirExpr::Var(iter_var.var.id)).collect();
                 let block = Block {
                     name: tensor.name().to_string(),
                     iter_vars: compute.spatial_axes.clone(),
@@ -187,17 +187,17 @@ impl<'a> Lowering<'a> {
         Ok(prepend(prelude, wrap_block(block)))
     }
 
-    fn lower_expr(&mut self, expr: &TeExpr, spatial_axes: &[IterVar], stage_name: &str) -> TeResult<LoweredExpr> {
+    fn lower_expr(&mut self, expr: &Expr, spatial_axes: &[IterVar], stage_name: &str) -> Result<LoweredExpr> {
         match expr {
-            TeExpr::IntImm { dtype, value } => Ok(LoweredExpr::new(Expr::IntImm { dtype: *dtype, value: *value })),
-            TeExpr::FloatImm { dtype, value } => Ok(LoweredExpr::new(Expr::FloatImm { dtype: *dtype, value: *value })),
-            TeExpr::Index(value) => Ok(LoweredExpr::new(Expr::Index(*value))),
-            TeExpr::BoolImm(value) => Ok(LoweredExpr::new(Expr::BoolImm(*value))),
-            TeExpr::Var { id, .. } => Ok(LoweredExpr::new(Expr::Var(*id))),
-            TeExpr::Load { tensor, indices } => {
-                let buffer = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| TeError::UnknownTensor(tensor.name().to_string()))?;
+            Expr::IntImm { dtype, value } => Ok(LoweredExpr::new(TirExpr::IntImm { dtype: *dtype, value: *value })),
+            Expr::FloatImm { dtype, value } => Ok(LoweredExpr::new(TirExpr::FloatImm { dtype: *dtype, value: *value })),
+            Expr::Index(value) => Ok(LoweredExpr::new(TirExpr::Index(*value))),
+            Expr::BoolImm(value) => Ok(LoweredExpr::new(TirExpr::BoolImm(*value))),
+            Expr::Var { id, .. } => Ok(LoweredExpr::new(TirExpr::Var(*id))),
+            Expr::Load { tensor, indices } => {
+                let buffer = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
                 if indices.len() != tensor.shape().len() {
-                    return Err(TeError::IndexCountMismatch {
+                    return Err(Error::IndexCountMismatch {
                         tensor: tensor.name().to_string(),
                         expected: tensor.shape().len(),
                         got: indices.len(),
@@ -210,27 +210,27 @@ impl<'a> Lowering<'a> {
                     prelude.extend(lowered.prelude);
                     lowered_indices.push(lowered.value);
                 }
-                Ok(LoweredExpr { value: Expr::BufferLoad { buffer: buffer.id, indices: lowered_indices }, prelude })
+                Ok(LoweredExpr { value: TirExpr::BufferLoad { buffer: buffer.id, indices: lowered_indices }, prelude })
             }
-            TeExpr::Binary { op, lhs, rhs } => {
+            Expr::Binary { op, lhs, rhs } => {
                 let lhs = self.lower_expr(lhs, spatial_axes, stage_name)?;
                 let rhs = self.lower_expr(rhs, spatial_axes, stage_name)?;
                 let mut prelude = lhs.prelude;
                 prelude.extend(rhs.prelude);
-                Ok(LoweredExpr { value: Expr::Binary { op: *op, lhs: Box::new(lhs.value), rhs: Box::new(rhs.value) }, prelude })
+                Ok(LoweredExpr { value: TirExpr::Binary { op: *op, lhs: Box::new(lhs.value), rhs: Box::new(rhs.value) }, prelude })
             }
-            TeExpr::Unary { op, value } => {
+            Expr::Unary { op, value } => {
                 let value = self.lower_expr(value, spatial_axes, stage_name)?;
-                Ok(LoweredExpr { value: Expr::Unary { op: *op, value: Box::new(value.value) }, prelude: value.prelude })
+                Ok(LoweredExpr { value: TirExpr::Unary { op: *op, value: Box::new(value.value) }, prelude: value.prelude })
             }
-            TeExpr::Cmp { op, lhs, rhs } => {
+            Expr::Cmp { op, lhs, rhs } => {
                 let lhs = self.lower_expr(lhs, spatial_axes, stage_name)?;
                 let rhs = self.lower_expr(rhs, spatial_axes, stage_name)?;
                 let mut prelude = lhs.prelude;
                 prelude.extend(rhs.prelude);
-                Ok(LoweredExpr { value: Expr::Cmp { op: *op, lhs: Box::new(lhs.value), rhs: Box::new(rhs.value) }, prelude })
+                Ok(LoweredExpr { value: TirExpr::Cmp { op: *op, lhs: Box::new(lhs.value), rhs: Box::new(rhs.value) }, prelude })
             }
-            TeExpr::Select { cond, true_value, false_value } => {
+            Expr::Select { cond, true_value, false_value } => {
                 let cond = self.lower_expr(cond, spatial_axes, stage_name)?;
                 let true_value = self.lower_expr(true_value, spatial_axes, stage_name)?;
                 let false_value = self.lower_expr(false_value, spatial_axes, stage_name)?;
@@ -238,7 +238,7 @@ impl<'a> Lowering<'a> {
                 prelude.extend(true_value.prelude);
                 prelude.extend(false_value.prelude);
                 Ok(LoweredExpr {
-                    value: Expr::Select {
+                    value: TirExpr::Select {
                         cond: Box::new(cond.value),
                         true_value: Box::new(true_value.value),
                         false_value: Box::new(false_value.value),
@@ -246,19 +246,19 @@ impl<'a> Lowering<'a> {
                     prelude,
                 })
             }
-            TeExpr::Cast { dtype, value } => {
+            Expr::Cast { dtype, value } => {
                 let value = self.lower_expr(value, spatial_axes, stage_name)?;
-                Ok(LoweredExpr { value: Expr::Cast { dtype: *dtype, value: Box::new(value.value) }, prelude: value.prelude })
+                Ok(LoweredExpr { value: TirExpr::Cast { dtype: *dtype, value: Box::new(value.value) }, prelude: value.prelude })
             }
-            TeExpr::Reduce { kind, value, axis } => {
+            Expr::Reduce { kind, value, axis } => {
                 if axis.iter_type != IterType::Reduce {
-                    return Err(TeError::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
                 }
                 if spatial_axes.iter().any(|spatial| spatial.var.id == axis.var.id) {
-                    return Err(TeError::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
                 }
                 if !value.collect_reduce_axes().is_empty() {
-                    return Err(TeError::Unsupported("nested reduction is not supported".to_string()));
+                    return Err(Error::Unsupported("nested reduction is not supported".to_string()));
                 }
 
                 let dtype = value.dtype()?;
@@ -270,13 +270,13 @@ impl<'a> Lowering<'a> {
                 let reduced = self.lower_expr(value, spatial_axes, &name)?;
                 let mut iter_vars = spatial_axes.to_vec();
                 iter_vars.push(axis.clone());
-                let indices: Vec<Expr> = spatial_axes.iter().map(|axis| Expr::Var(axis.var.id)).collect();
+                let indices: Vec<TirExpr> = spatial_axes.iter().map(|axis| TirExpr::Var(axis.var.id)).collect();
 
                 let loaded = temp.load(indices.clone());
                 let combined = match kind {
-                    ReduceKind::Sum => Expr::Binary { op: BinaryOp::Add, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
-                    ReduceKind::Max => Expr::Binary { op: BinaryOp::Max, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
-                    ReduceKind::Min => Expr::Binary { op: BinaryOp::Min, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Sum => TirExpr::Binary { op: BinaryOp::Add, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Max => TirExpr::Binary { op: BinaryOp::Max, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
+                    ReduceKind::Min => TirExpr::Binary { op: BinaryOp::Min, lhs: Box::new(loaded), rhs: Box::new(reduced.value) },
                 };
                 let identity = reduce_identity(*kind, dtype)?;
                 let init = temp.store(indices.clone(), identity);
@@ -290,7 +290,7 @@ impl<'a> Lowering<'a> {
 
                 let mut prelude = reduced.prelude;
                 prelude.push(wrap_block(block));
-                let value = temp.load(spatial_axes.iter().map(|axis| Expr::Var(axis.var.id)));
+                let value = temp.load(spatial_axes.iter().map(|axis| TirExpr::Var(axis.var.id)));
                 Ok(LoweredExpr { value, prelude })
             }
         }
@@ -312,12 +312,12 @@ impl<'a> Lowering<'a> {
 /// `value` 可以直接嵌入上层的 TIR Expr；`prelude` 是必须先执行的语句。
 /// Reduce 就是通过 prelude 物化成一个临时 buffer 和独立 block，再把 buffer load 作为 value 返回。
 struct LoweredExpr {
-    value: Expr,
+    value: TirExpr,
     prelude: Vec<Stmt>,
 }
 
 impl LoweredExpr {
-    fn new(value: Expr) -> Self {
+    fn new(value: TirExpr) -> Self {
         Self { value, prelude: Vec::new() }
     }
 }
@@ -340,37 +340,37 @@ fn wrap_block(block: Block) -> Stmt {
             (var, iter_var.len)
         })
         .collect();
-    let iter_values: Vec<Expr> = loop_data.iter().map(|(var, _)| Expr::Var(var.id)).collect();
+    let iter_values: Vec<TirExpr> = loop_data.iter().map(|(var, _)| TirExpr::Var(var.id)).collect();
 
-    let mut stmt = Stmt::Block(BlockStmt { iter_values, predicate: Expr::BoolImm(true), block: Box::new(block) });
+    let mut stmt = Stmt::Block(BlockStmt { iter_values, predicate: TirExpr::BoolImm(true), block: Box::new(block) });
     for (var, len) in loop_data.into_iter().rev() {
         stmt = Stmt::For(ForStmt { kind: ForKind::Serial, var, len, body: Box::new(stmt) });
     }
     stmt
 }
 
-fn reduce_identity(kind: ReduceKind, dtype: DataType) -> TeResult<Expr> {
+fn reduce_identity(kind: ReduceKind, dtype: DataType) -> Result<TirExpr> {
     match kind {
         ReduceKind::Sum => match dtype {
-            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: 0 }),
-            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: 0 }),
-            DataType::Index => Ok(Expr::Index(0)),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: 0.0 }),
-            _ => Err(TeError::Unsupported(format!("reduce sum identity for dtype {dtype}"))),
+            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: 0 }),
+            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: 0 }),
+            DataType::Index => Ok(TirExpr::Index(0)),
+            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: 0.0 }),
+            _ => Err(Error::Unsupported(format!("reduce sum identity for dtype {dtype}"))),
         },
         ReduceKind::Max => match dtype {
-            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: i32::MIN as i64 }),
-            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: i64::MIN }),
-            DataType::Index => Ok(Expr::Index(0)),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: f64::NEG_INFINITY }),
-            _ => Err(TeError::Unsupported(format!("reduce max identity for dtype {dtype}"))),
+            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MIN as i64 }),
+            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: i64::MIN }),
+            DataType::Index => Ok(TirExpr::Index(0)),
+            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::NEG_INFINITY }),
+            _ => Err(Error::Unsupported(format!("reduce max identity for dtype {dtype}"))),
         },
         ReduceKind::Min => match dtype {
-            DataType::Int32 => Ok(Expr::IntImm { dtype: IntDType::I32, value: i32::MAX as i64 }),
-            DataType::Int64 => Ok(Expr::IntImm { dtype: IntDType::I64, value: i64::MAX }),
-            DataType::Index => Ok(Expr::Index(i64::MAX as usize)),
-            DataType::Float32 => Ok(Expr::FloatImm { dtype: FloatDType::F32, value: f64::INFINITY }),
-            _ => Err(TeError::Unsupported(format!("reduce min identity for dtype {dtype}"))),
+            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MAX as i64 }),
+            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: i64::MAX }),
+            DataType::Index => Ok(TirExpr::Index(i64::MAX as usize)),
+            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::INFINITY }),
+            _ => Err(Error::Unsupported(format!("reduce min identity for dtype {dtype}"))),
         },
     }
 }
@@ -378,8 +378,8 @@ fn reduce_identity(kind: ReduceKind, dtype: DataType) -> TeResult<Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::te::{compute, max, placeholder, reduce_axis, sum};
-    use crate::tir::Schedule as TirSchedule;
+    use crate::ir::te::{compute, max, placeholder, reduce_axis, sum};
+    use crate::ir::tir::Schedule as TirSchedule;
 
     fn gemm() -> (Tensor, Tensor, Tensor) {
         let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
@@ -441,14 +441,14 @@ mod tests {
     #[test]
     fn rejects_placeholder_output() {
         let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
-        assert!(matches!(lower(&a), Err(TeError::Unsupported(_))));
+        assert!(matches!(lower(&a), Err(Error::Unsupported(_))));
     }
 
     #[test]
     fn rejects_wrong_index_count() {
         let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
         let c = compute(vec![4, 4], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
-        assert!(matches!(lower(&c), Err(TeError::IndexCountMismatch { .. })));
+        assert!(matches!(lower(&c), Err(Error::IndexCountMismatch { .. })));
     }
 
     #[test]
@@ -509,6 +509,6 @@ mod tests {
         let k1 = reduce_axis("k1", 4);
         let k2 = reduce_axis("k2", 4);
         let c = compute(vec![4], "C", |axes| sum(sum(a.at([&axes[0], &k1.var]), k1.clone()), k2.clone())).unwrap();
-        assert!(matches!(lower(&c), Err(TeError::Unsupported(_))));
+        assert!(matches!(lower(&c), Err(Error::Unsupported(_))));
     }
 }

@@ -1,4 +1,4 @@
-use crate::tir::{BufferId, DataType, VarId};
+use crate::ir::tir::{BufferId, DataType, VarId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CCompileError {

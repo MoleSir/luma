@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
-use crate::tir::expr;
-use crate::tir::{
-    AttrValue, Buffer, BufferId, ForKind, PrimFunc, TirError, TirResult, Var, VarId,
+use crate::ir::tir::expr;
+use crate::ir::tir::{
+    Buffer, BufferId, ForKind, Function, Param, TirError, TirResult, Var,
     arena::{Node, NodeId},
 };
+use crate::ir::AttrValue;
 pub mod arena;
 mod handle;
 pub use handle::*;
@@ -16,34 +17,27 @@ mod verify;
 // =============================================================================
 
 pub struct Schedule {
-    params: Vec<Var>,
-    buffer_map: HashMap<VarId, BufferId>,
+    params: Vec<Param>,
     buffers: HashMap<BufferId, Buffer>,
     attrs: HashMap<String, AttrValue>,
     graph: arena::Graph,
 }
 
 impl Schedule {
-    pub fn new(func: PrimFunc) -> TirResult<Self> {
-        let PrimFunc { params, buffer_map, buffers, attrs, body } = func;
+    pub fn new(func: Function) -> TirResult<Self> {
+        let Function { params, buffers, attrs, body } = func;
 
         // 将 tir::Stmt 的 AST 转为 schdule 的图结构，方便修改
         let graph = arena::Graph::from_tir(body)?;
-        let schedule = Self { params, buffer_map, buffers, attrs, graph };
+        let schedule = Self { params, buffers, attrs, graph };
         schedule.verify()?;
         Ok(schedule)
     }
 
-    pub fn prim_func(self) -> TirResult<PrimFunc> {
+    pub fn function(self) -> TirResult<Function> {
         self.verify()?;
         let body = self.graph.to_tir()?;
-        Ok(PrimFunc {
-            params: self.params.clone(),
-            buffer_map: self.buffer_map.clone(),
-            buffers: self.buffers.clone(),
-            attrs: self.attrs.clone(),
-            body,
-        })
+        Ok(Function { params: self.params.clone(), buffers: self.buffers.clone(), attrs: self.attrs.clone(), body })
     }
 }
 

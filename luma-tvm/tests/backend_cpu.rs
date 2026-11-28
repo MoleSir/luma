@@ -1,11 +1,11 @@
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
+use luma_tvm::ir::te;
+use luma_tvm::ir::tir;
+use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, Stmt};
 use luma_tvm::runtime::compile::CompileBackend;
 use luma_tvm::runtime::compile::c::generate_c;
 use luma_tvm::runtime::compile::c::{CCompileError, CompileOptions, CpuBackend, OpenMpPolicy};
-use luma_tvm::te;
-use luma_tvm::tir;
-use luma_tvm::tir::{DataType, PrimFunc, PrimFuncBuilder, Schedule, Stmt};
 
 fn cc_available() -> bool {
     let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
@@ -72,14 +72,14 @@ fn assert_close(actual: &[f32], expected: &[f32]) {
     }
 }
 
-fn elementwise() -> PrimFunc {
+fn elementwise() -> Function {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
-fn matmul() -> PrimFunc {
+fn matmul() -> Function {
     let a = te::placeholder(vec![2, 3], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![3, 2], DataType::Float32, "B").unwrap();
     let k = te::reduce_axis("k", 3);
@@ -262,14 +262,14 @@ fn rejects_scalar_params_and_missing_outputs() {
     require_cc!();
     let cpu = Cpu::default();
 
-    let mut builder = PrimFuncBuilder::new("main");
+    let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Int32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.finish(body);
     assert!(matches!(CpuBackend::compile(&func, &cpu), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
 
-    let mut builder = PrimFuncBuilder::new("main");
+    let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
     let func = builder.finish(Stmt::Evaluate(a.load([0usize])));
     assert!(matches!(CpuBackend::compile(&func, &cpu), Err(CCompileError::NoOutputs)));
@@ -285,7 +285,7 @@ fn parallel_schedule_without_openmp() {
     let (outer, inner) = schedule.split(loop_var, 2).unwrap();
     schedule.parallel(outer).unwrap();
     schedule.vectorize(inner).unwrap();
-    let func = schedule.prim_func().unwrap();
+    let func = schedule.function().unwrap();
 
     let options = CompileOptions { openmp: OpenMpPolicy::Disable, ..Default::default() };
     let backend = CpuBackend::compile_with(&func, &cpu, &options).unwrap();

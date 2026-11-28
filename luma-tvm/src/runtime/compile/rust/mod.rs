@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, IntDType, IterType, PrimFunc,
-    Stmt, UnaryOp, VarId,
+use crate::ir::tir::{
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, Function, IntDType, IterType,
+    Param, Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -35,7 +35,7 @@ pub struct GenerateRust {
     pub needs_simd: bool,
 }
 
-pub fn generate_rust(func: &PrimFunc) -> RustResult<GenerateRust> {
+pub fn generate_rust(func: &Function) -> RustResult<GenerateRust> {
     let mut printer = Printer::new(func);
     printer.begin()?;
     printer.stmt(&func.body)?;
@@ -62,9 +62,9 @@ impl BufferInfo {
     fn new(buffer: &Buffer) -> RustResult<Self> {
         Ok(Self {
             name: rust_buffer_name(buffer.id),
-            dtype: buffer.dtype,
-            shape: buffer.shape.clone(),
-            strides: row_major_strides(&buffer.shape)?,
+            dtype: buffer.ty.dtype,
+            shape: buffer.ty.shape.clone(),
+            strides: row_major_strides(&buffer.ty.shape)?,
         })
     }
 
@@ -77,7 +77,7 @@ impl BufferInfo {
 }
 
 pub struct Printer<'a> {
-    func: &'a PrimFunc,
+    func: &'a Function,
     out: String,
     indent: usize,
     needs_parallel: bool,
@@ -89,7 +89,7 @@ pub struct Printer<'a> {
 }
 
 impl<'a> Printer<'a> {
-    fn new(func: &'a PrimFunc) -> Self {
+    fn new(func: &'a Function) -> Self {
         Self {
             func,
             out: String::new(),
@@ -119,7 +119,12 @@ impl<'a> Printer<'a> {
             _ => "main".to_string(),
         };
 
-        let buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
+        let mut buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
+        for param in &self.func.params {
+            if let Param::Buffer(buffer) = param {
+                buffers.push((buffer.id, buffer.clone()));
+            }
+        }
         for (id, buffer) in buffers {
             if let Entry::Vacant(entry) = self.buffers.entry(id) {
                 entry.insert(BufferInfo::new(&buffer)?);
@@ -127,20 +132,21 @@ impl<'a> Printer<'a> {
         }
 
         let params = self.func.params.clone();
-        let buffer_map = self.func.buffer_map.clone();
         let mut signature = Vec::new();
         for param in params.iter() {
-            if let Some(buffer_id) = buffer_map.get(&param.id) {
-                let info = self.buffers.get(buffer_id).cloned().ok_or(RustError::UnknownBuffer(*buffer_id))?;
-                let elem = rust_elem_type(info.dtype)?;
-                let ty = if self.written.contains(buffer_id) { format!("&mut [{}]", elem) } else { format!("&[{}]", elem) };
-                signature.push(format!("{}: {}", info.name, ty));
-                self.vars.insert(param.id, VarInfo { name: info.name });
-            } else {
-                let ty = rust_scalar_type(param.dtype)?;
-                let name = rust_var_name(param.id);
-                signature.push(format!("{}: {}", name, ty));
-                self.vars.insert(param.id, VarInfo { name });
+            match param {
+                Param::Buffer(buffer) => {
+                    let info = self.buffers.get(&buffer.id).cloned().ok_or(RustError::UnknownBuffer(buffer.id))?;
+                    let elem = rust_elem_type(info.dtype)?;
+                    let ty = if self.written.contains(&buffer.id) { format!("&mut [{}]", elem) } else { format!("&[{}]", elem) };
+                    signature.push(format!("{}: {}", info.name, ty));
+                }
+                Param::Var(var) => {
+                    let ty = rust_scalar_type(var.dtype)?;
+                    let name = rust_var_name(var.id);
+                    signature.push(format!("{}: {}", name, ty));
+                    self.vars.insert(var.id, VarInfo { name });
+                }
             }
         }
 
@@ -485,10 +491,10 @@ fn sanitize_ident(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tir::{BlockBuilder, PrimFuncBuilder, grid};
+    use crate::ir::tir::{BlockBuilder, FunctionBuilder, grid};
 
-    fn matmul_func() -> PrimFunc {
-        let mut func_builder = PrimFuncBuilder::new("main");
+    fn matmul_func() -> Function {
+        let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param("A", [4, 4], DataType::Float32);
         let b = func_builder.param("B", [4, 4], DataType::Float32);
         let c = func_builder.param("C", [4, 4], DataType::Float32);
@@ -530,7 +536,7 @@ mod tests {
 
     #[test]
     fn lowers_scalar_param() {
-        let mut func_builder = PrimFuncBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new("main");
         let n = func_builder.scalar_param("n", DataType::Index);
         let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
         let out = generate_rust(&func).unwrap();
@@ -539,7 +545,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_dtype() {
-        let mut func_builder = PrimFuncBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new("main");
         let _a = func_builder.param("A", [2, 2], DataType::Float16);
         let func = func_builder.finish(Stmt::Evaluate(Expr::index(0)));
         assert!(matches!(generate_rust(&func), Err(RustError::UnsupportedDtype(DataType::Float16))));
@@ -547,7 +553,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_index_count() {
-        let mut func_builder = PrimFuncBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param("A", [2, 2], DataType::Float32);
         let func = func_builder.finish(Stmt::Evaluate(a.load([0usize])));
         assert!(matches!(generate_rust(&func), Err(RustError::IndexCountMismatch { .. })));

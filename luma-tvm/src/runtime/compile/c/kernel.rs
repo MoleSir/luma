@@ -3,9 +3,9 @@ use std::ffi::c_void;
 
 use super::driver::{CModule, CompileOptions};
 use super::error::{CCompileError, CCompileResult};
-use crate::tir::{Buffer, DataType, PrimFunc};
+use crate::ir::tir::{Buffer, DataType, Function, Param};
 
-/// Metadata for one entry of `PrimFunc::params`.
+/// Metadata for one entry of `Function::params`.
 #[derive(Clone, Debug)]
 pub struct ParamInfo {
     pub index: usize,
@@ -13,7 +13,7 @@ pub struct ParamInfo {
     pub kind: ParamKind,
 }
 
-/// How a `PrimFunc` parameter is exposed to the runtime.
+/// How a `Function` parameter is exposed to the runtime.
 #[derive(Clone, Debug)]
 pub enum ParamKind {
     /// A buffer parameter that is only read by the kernel.
@@ -33,28 +33,34 @@ impl ParamInfo {
     }
 }
 
-/// The classified parameter list of a `PrimFunc`, derived without compiling C.
+/// The classified parameter list of a `Function`, derived without compiling C.
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPlan {
     params: Vec<ParamInfo>,
 }
 
 impl KernelPlan {
-    pub(crate) fn new(func: &PrimFunc) -> CCompileResult<Self> {
+    pub(crate) fn new(func: &Function) -> CCompileResult<Self> {
         let written = func.body.written_buffers();
         let mut seen = HashSet::new();
         let mut params = Vec::with_capacity(func.params.len());
 
         for (index, param) in func.params.iter().enumerate() {
-            if let Some(buffer_id) = func.buffer_map.get(&param.id) {
-                if !seen.insert(*buffer_id) {
-                    return Err(CCompileError::DuplicateParam(*buffer_id));
+            match param {
+                Param::Buffer(buffer) => {
+                    if !seen.insert(buffer.id) {
+                        return Err(CCompileError::DuplicateParam(buffer.id));
+                    }
+                    let kind = if written.contains(&buffer.id) {
+                        ParamKind::Output { buffer: buffer.clone() }
+                    } else {
+                        ParamKind::Input { buffer: buffer.clone() }
+                    };
+                    params.push(ParamInfo { index, name: buffer.name.clone(), kind });
                 }
-                let buffer = func.buffers.get(buffer_id).cloned().ok_or(CCompileError::UnknownBuffer(*buffer_id))?;
-                let kind = if written.contains(buffer_id) { ParamKind::Output { buffer } } else { ParamKind::Input { buffer } };
-                params.push(ParamInfo { index, name: param.name.clone(), kind });
-            } else {
-                params.push(ParamInfo { index, name: param.name.clone(), kind: ParamKind::Scalar { dtype: param.dtype } });
+                Param::Var(var) => {
+                    params.push(ParamInfo { index, name: var.name.clone(), kind: ParamKind::Scalar { dtype: var.dtype } });
+                }
             }
         }
 
@@ -87,11 +93,7 @@ impl KernelPlan {
 }
 
 pub(crate) fn buffer_numel(buffer: &Buffer) -> CCompileResult<usize> {
-    buffer
-        .shape
-        .iter()
-        .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
-        .ok_or_else(|| CCompileError::MalformedIr(format!("buffer `{}` shape overflows usize", buffer.name)))
+    buffer.ty.numel().ok_or_else(|| CCompileError::MalformedIr(format!("buffer `{}` shape overflows usize", buffer.name)))
 }
 
 /// A compiled C kernel plus its parameter metadata.
@@ -101,11 +103,11 @@ pub struct CompiledKernel {
 }
 
 impl CompiledKernel {
-    pub fn compile(func: &PrimFunc) -> CCompileResult<Self> {
+    pub fn compile(func: &Function) -> CCompileResult<Self> {
         Self::compile_with(func, &CompileOptions::default())
     }
 
-    pub fn compile_with(func: &PrimFunc, options: &CompileOptions) -> CCompileResult<Self> {
+    pub fn compile_with(func: &Function, options: &CompileOptions) -> CCompileResult<Self> {
         let plan = KernelPlan::new(func)?;
         let module = CModule::compile(func, options)?;
         Ok(Self { module, plan })
@@ -119,7 +121,7 @@ impl CompiledKernel {
         self.module.function_name()
     }
 
-    /// Invoke the raw kernel. `args[i]` corresponds to `PrimFunc::params[i]`.
+    /// Invoke the raw kernel. `args[i]` corresponds to `Function::params[i]`.
     ///
     /// Buffer parameters must point to contiguous elements of the matching
     /// dtype/shape; output buffer pointers must be writable. Scalar parameters
@@ -164,12 +166,11 @@ impl CompiledKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tir::stmt::seq;
-    use crate::tir::{PrimFuncBuilder, grid};
-    use std::collections::HashMap;
+    use crate::ir::tir::stmt::seq;
+    use crate::ir::tir::{FunctionBuilder, grid};
 
-    fn elementwise() -> PrimFunc {
-        let mut builder = PrimFuncBuilder::new("main");
+    fn elementwise() -> Function {
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let b = builder.param("B", [4], DataType::Float32);
         let c = builder.param("C", [4], DataType::Float32);
@@ -189,7 +190,7 @@ mod tests {
 
     #[test]
     fn classifies_multiple_outputs_in_param_order() {
-        let mut builder = PrimFuncBuilder::new("main");
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let c = builder.param("C", [4], DataType::Float32);
         let d = builder.param("D", [4], DataType::Float32);
@@ -202,7 +203,7 @@ mod tests {
 
     #[test]
     fn classifies_scalar() {
-        let mut builder = PrimFuncBuilder::new("main");
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let n = builder.scalar_param("n", DataType::Int32);
         let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
@@ -214,7 +215,7 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_buffer_params() {
-        let mut builder = PrimFuncBuilder::new("main");
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let mut func = builder.finish(grid([("i", 4)], |[i]| a.store([i], a.load([i]) + 1.0f32)));
         func.params.push(func.params[0].clone());
@@ -222,19 +223,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_buffer() {
-        let mut builder = PrimFuncBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
-        let mut func = builder.finish(grid([("i", 4)], |[i]| a.store([i], 0.0f32)));
-        func.buffers = HashMap::new();
-        assert!(matches!(KernelPlan::new(&func), Err(CCompileError::UnknownBuffer(_))));
-    }
-
-    #[test]
     fn no_output_kernel_has_no_outputs() {
-        let mut builder = PrimFuncBuilder::new("main");
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
-        let func = builder.finish(crate::tir::Stmt::Evaluate(a.load([0usize])));
+        let func = builder.finish(crate::ir::tir::Stmt::Evaluate(a.load([0usize])));
         let plan = KernelPlan::new(&func).unwrap();
         assert_eq!(plan.output_count(), 0);
     }
@@ -246,11 +238,11 @@ mod tests {
     }
 
     #[test]
-    fn primfunc_builder_alloc_buffer_is_flagged_when_undeclared() {
+    fn function_builder_alloc_buffer_is_flagged_when_undeclared() {
         use super::super::lower::generate_c;
-        use crate::tir::Buffer;
+        use crate::ir::tir::Buffer;
 
-        let mut builder = PrimFuncBuilder::new("main");
+        let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let ghost = Buffer::new("ghost", [4], DataType::Float32);
         let body = grid([("i", 4)], |[i]| {

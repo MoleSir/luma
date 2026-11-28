@@ -1,4 +1,4 @@
-use crate::tir::{DataType, Expr, IterType, IterVar, Var};
+use crate::ir::tir::{DataType, Expr, IterType, IterVar, Var};
 
 impl Var {
     pub fn expr(&self) -> Expr {

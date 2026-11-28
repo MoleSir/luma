@@ -10,7 +10,7 @@ use kernel::{KernelPlan, buffer_numel};
 pub use lower::{GenerateC, generate_c};
 
 use super::CompileBackend;
-use crate::tir::{DataType, PrimFunc};
+use crate::ir::tir::{DataType, Function};
 use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use std::ffi::c_void;
@@ -24,7 +24,7 @@ pub struct CpuBackend {
 }
 
 impl CpuBackend {
-    pub fn compile_with(func: &PrimFunc, device: &Cpu, options: &CompileOptions) -> CCompileResult<Self> {
+    pub fn compile_with(func: &Function, device: &Cpu, options: &CompileOptions) -> CCompileResult<Self> {
         let plan = KernelPlan::new(func)?;
 
         for param in plan.params() {
@@ -33,7 +33,7 @@ impl CpuBackend {
                     return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: *dtype });
                 }
                 ParamKind::Input { buffer } | ParamKind::Output { buffer } => {
-                    data_to_dtype(buffer.dtype)?;
+                    data_to_dtype(buffer.ty.dtype)?;
                 }
             }
         }
@@ -61,12 +61,12 @@ impl CpuBackend {
         let input_params: Vec<&ParamInfo> = self.plan.inputs().collect();
         for (index, (input, param)) in inputs.iter().zip(&input_params).enumerate() {
             let buffer = param.buffer().expect("input plan entries always carry a buffer");
-            let expected = data_to_dtype(buffer.dtype)?;
+            let expected = data_to_dtype(buffer.ty.dtype)?;
             if input.dtype() != expected {
                 return Err(CCompileError::InputDtype { index, expected, got: input.dtype() });
             }
-            if input.dims() != buffer.shape.as_slice() {
-                return Err(CCompileError::InputShape { index, expected: buffer.shape.clone(), got: input.dims().to_vec() });
+            if input.dims() != buffer.ty.shape.as_slice() {
+                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.clone(), got: input.dims().to_vec() });
             }
         }
 
@@ -115,11 +115,11 @@ impl CpuBackend {
         for param in &output_params {
             let buffer = param.buffer().expect("output plan entries always carry a buffer");
             let len = buffer_numel(buffer)?;
-            outputs.push(match data_to_dtype(buffer.dtype)? {
+            outputs.push(match data_to_dtype(buffer.ty.dtype)? {
                 luma_tensor::DType::F32 => OutputBuffer::F32(vec![0.0; len]),
                 luma_tensor::DType::I32 => OutputBuffer::I32(vec![0; len]),
                 luma_tensor::DType::Bool => OutputBuffer::Bool(vec![0; len]),
-                _ => return Err(CCompileError::UnsupportedDtype(buffer.dtype)),
+                _ => return Err(CCompileError::UnsupportedDtype(buffer.ty.dtype)),
             });
         }
 
@@ -148,7 +148,7 @@ impl CpuBackend {
 
         let mut result = Vec::with_capacity(outputs.len());
         for (buffer, param) in outputs.into_iter().zip(output_params) {
-            let shape = Shape::new(param.buffer().expect("output plan entry").shape.clone());
+            let shape = Shape::new(param.buffer().expect("output plan entry").ty.shape.clone());
             let tensor = match buffer {
                 OutputBuffer::F32(values) => DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(values, shape, &self.device)?),
                 OutputBuffer::I32(values) => DynTensor::Int(Tensor::<Cpu, Int>::from_vec_i32(values, shape, &self.device)?),
@@ -168,7 +168,7 @@ impl CompileBackend for CpuBackend {
     type Dev = Cpu;
     type Error = CCompileError;
 
-    fn compile(func: &PrimFunc, device: &Cpu) -> CCompileResult<Self> {
+    fn compile(func: &Function, device: &Cpu) -> CCompileResult<Self> {
         Self::compile_with(func, device, &CompileOptions::default())
     }
 

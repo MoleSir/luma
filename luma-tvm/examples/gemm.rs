@@ -1,12 +1,12 @@
-use luma_tvm::tir::*;
+use luma_tvm::ir::tir::{self, *};
 
 fn main() {
-    let mut func_builder = PrimFuncBuilder::new("main");
+    let mut func_builder = FunctionBuilder::new("main");
     let a = func_builder.param("A", [128, 128], DataType::Float32);
     let b = func_builder.param("B", [128, 128], DataType::Float32);
     let c = func_builder.param("C", [128, 128], DataType::Float32);
 
-    let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
+    let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
         let mut block = BlockBuilder::new();
         let vi = block.spatial_axis("vi", 128, i);
         let vj = block.spatial_axis("vj", 128, j);

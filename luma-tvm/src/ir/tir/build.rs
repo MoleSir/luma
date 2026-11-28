@@ -1,6 +1,6 @@
-use crate::tir::{
-    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Expr, ForKind, ForStmt, IterVar, PrimFunc, Stmt, TirError, TirResult, Var,
-    VarId,
+use crate::ir::tir::{
+    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Expr, ForKind, ForStmt, Function, IterVar, Param, Stmt, TirError, TirResult,
+    Var,
 };
 use std::collections::HashMap;
 
@@ -110,17 +110,16 @@ impl Default for BlockBuilder {
 // Function builder
 // =============================================================================
 
-pub struct PrimFuncBuilder {
+pub struct FunctionBuilder {
     name: String,
-    params: Vec<Var>,
-    buffer_map: HashMap<VarId, BufferId>,
+    params: Vec<Param>,
     buffers: HashMap<BufferId, Buffer>,
     attrs: HashMap<String, AttrValue>,
 }
 
-impl PrimFuncBuilder {
+impl FunctionBuilder {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), params: Vec::new(), buffer_map: HashMap::new(), buffers: HashMap::new(), attrs: HashMap::new() }
+        Self { name: name.into(), params: Vec::new(), buffers: HashMap::new(), attrs: HashMap::new() }
     }
 
     pub fn name(&self) -> &str {
@@ -129,19 +128,16 @@ impl PrimFuncBuilder {
 
     /// Declare a tensor parameter and return its buffer handle.
     pub fn param(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DataType) -> Buffer {
-        let name = name.into();
-        let var = Var::new(name.clone(), DataType::Handle);
         let buffer = Buffer::new(name, shape, dtype);
-        self.params.push(var.clone());
-        self.buffer_map.insert(var.id, buffer.id);
+        self.params.push(Param::Buffer(buffer.clone()));
         self.buffers.insert(buffer.id, buffer.clone());
         buffer
     }
 
-    /// Declare a scalar parameter; it is not part of `buffer_map`.
+    /// Declare a scalar parameter.
     pub fn scalar_param(&mut self, name: impl Into<String>, dtype: DataType) -> Var {
         let var = Var::new(name, dtype);
-        self.params.push(var.clone());
+        self.params.push(Param::Var(var.clone()));
         var
     }
 
@@ -165,7 +161,7 @@ impl PrimFuncBuilder {
         self.attrs.insert(key.into(), value);
     }
 
-    pub fn finish(mut self, body: Stmt) -> PrimFunc {
+    pub fn finish(mut self, body: Stmt) -> Function {
         let alloc_buffers = body.collect_buffers();
         for (id, buffer) in alloc_buffers {
             self.buffers.entry(id).or_insert(buffer);
@@ -173,7 +169,7 @@ impl PrimFuncBuilder {
 
         self.attrs.entry("global_symbol".to_string()).or_insert_with(|| AttrValue::String(self.name.clone()));
 
-        PrimFunc { params: self.params, buffer_map: self.buffer_map, buffers: self.buffers, attrs: self.attrs, body }
+        Function { params: self.params, buffers: self.buffers, attrs: self.attrs, body }
     }
 }
 
@@ -184,7 +180,7 @@ impl PrimFuncBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tir::BinaryOp;
+    use crate::ir::tir::BinaryOp;
 
     fn gemm_buffers() -> (Buffer, Buffer, Buffer) {
         (
@@ -211,7 +207,7 @@ mod tests {
 
     #[test]
     fn gemm_prints_as_tvmscript() {
-        let mut func_builder = PrimFuncBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param("A", [128, 128], DataType::Float32);
         let b = func_builder.param("B", [128, 128], DataType::Float32);
         let c = func_builder.param("C", [128, 128], DataType::Float32);
@@ -235,5 +231,19 @@ mod tests {
         assert!(text.contains("T.axis.reduce(128, k)"), "{text}");
         assert!(text.contains("with T.init():"), "{text}");
         assert!(text.contains("C[vi, vj] = A[vi, vk] * B[vk, vj]"), "{text}");
+    }
+
+    #[test]
+    fn params_distinguish_vars_and_buffers() {
+        let mut func_builder = FunctionBuilder::new("main");
+        let a = func_builder.param("A", [4], DataType::Float32);
+        let n = func_builder.scalar_param("n", DataType::Int32);
+        let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
+        let func = func_builder.finish(body);
+
+        assert!(matches!(func.params[0], Param::Buffer(_)));
+        assert!(matches!(func.params[1], Param::Var(_)));
+        assert_eq!(func.params[0].buffer().unwrap().ty.shape, vec![4]);
+        assert_eq!(func.params[1].var().unwrap().dtype, DataType::Int32);
     }
 }

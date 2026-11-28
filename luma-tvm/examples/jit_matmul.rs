@@ -2,10 +2,10 @@ use std::time::Instant;
 
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
+use luma_tvm::ir::te;
+use luma_tvm::ir::tir::{DataType, Schedule};
 use luma_tvm::runtime::compile::CompileBackend;
 use luma_tvm::runtime::compile::c::{CompileOptions, CpuBackend};
-use luma_tvm::te;
-use luma_tvm::tir::{DataType, Schedule};
 
 fn main() {
     let n = 128usize;
@@ -24,7 +24,7 @@ fn main() {
     schedule.reorder(&block, &[io.clone(), jo.clone(), loops[2].clone(), ii.clone(), ji.clone()]).unwrap();
     schedule.parallel(io).unwrap();
     schedule.vectorize(ji).unwrap();
-    let func = schedule.prim_func().unwrap();
+    let func = schedule.function().unwrap();
     println!("{func}");
 
     let cpu = Cpu::default();

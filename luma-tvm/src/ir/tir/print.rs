@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, IterType, PrimFunc, Stmt, UnaryOp, VarId};
+use crate::ir::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, Function, IterType, Param, Stmt, UnaryOp, VarId};
 
 // Expression precedence, from loosest to tightest.
 const PREC_OR: u8 = 0;
@@ -21,11 +21,18 @@ pub struct Printer {
 }
 
 impl Printer {
-    pub fn new(func: &PrimFunc) -> Self {
+    pub fn new(func: &Function) -> Self {
         let mut printer = Self { var_names: HashMap::new(), buffer_names: HashMap::new() };
 
         for param in &func.params {
-            printer.var_names.insert(param.id, param.name.clone());
+            match param {
+                Param::Var(var) => {
+                    printer.var_names.insert(var.id, var.name.clone());
+                }
+                Param::Buffer(buffer) => {
+                    printer.buffer_names.insert(buffer.id, buffer.name.clone());
+                }
+            }
         }
         for buffer in func.buffers.values() {
             printer.buffer_names.insert(buffer.id, buffer.name.clone());
@@ -216,7 +223,7 @@ impl Printer {
     }
 }
 
-impl fmt::Display for PrimFunc {
+impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let printer = Printer::new(self);
         let name = match self.attrs.get("global_symbol") {
@@ -230,10 +237,11 @@ impl fmt::Display for PrimFunc {
             if index > 0 {
                 write!(f, ", ")?;
             }
-            let param_name = printer.var_name(param.id);
-            match self.buffer_map.get(&param.id).and_then(|id| self.buffers.get(id)) {
-                Some(buffer) => write!(f, "{}: T.Buffer({}, \"{}\")", param_name, printer.shape(&buffer.shape), buffer.dtype)?,
-                None => write!(f, "{}: T.{}", param_name, param.dtype)?,
+            match param {
+                Param::Var(var) => write!(f, "{}: T.{}", printer.var_name(var.id), var.dtype)?,
+                Param::Buffer(buffer) => {
+                    write!(f, "{}: T.Buffer({}, \"{}\")", buffer.name, printer.shape(&buffer.ty.shape), buffer.ty.dtype)?
+                }
             }
         }
         writeln!(f, "):")?;

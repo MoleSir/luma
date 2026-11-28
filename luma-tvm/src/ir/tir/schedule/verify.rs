@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::tir::{
+use crate::ir::tir::{
     Expr, Schedule, TirError, TirResult, VarId,
     arena::{self, NodeId},
     expr,
@@ -11,7 +11,7 @@ impl Schedule {
     pub fn verify(&self) -> TirResult<()> {
         let mut seen = HashSet::new();
         let mut block_names = HashSet::new();
-        let mut scope: HashSet<VarId> = self.params.iter().map(|param| param.id).collect();
+        let mut scope: HashSet<VarId> = self.params.iter().filter_map(|param| param.var().map(|var| var.id)).collect();
 
         self.verify_node(self.graph.root, None, &mut seen, &mut block_names, &mut scope)?;
 

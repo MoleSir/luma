@@ -1,4 +1,4 @@
-use crate::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, FloatDType, IntDType, UnaryOp, Var, VarId};
+use crate::ir::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, FloatDType, IntDType, UnaryOp, Var, VarId};
 use std::{
     collections::HashMap,
     ops::{Add, Div, Mul, Neg, Sub},
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn convenience_constructors() {
-        let buffer = crate::tir::Buffer::new("B", [4], DataType::Float32);
+        let buffer = crate::ir::tir::Buffer::new("B", [4], DataType::Float32);
         let i = Var::index("i");
         let load = Expr::load(&buffer, [&i]);
         assert!(matches!(load, Expr::BufferLoad { .. }));

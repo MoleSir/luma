@@ -1,4 +1,4 @@
-mod id;
+pub mod ir;
+pub mod module;
 pub mod runtime;
-pub mod te;
-pub mod tir;
+pub(crate) mod id;

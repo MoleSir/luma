@@ -1,4 +1,4 @@
-use crate::tir::{Var, schedule::arena};
+use crate::ir::tir::{Var, schedule::arena};
 use std::hash::{Hash, Hasher};
 
 /// Handle to an `arena::Stmt::Block` node.

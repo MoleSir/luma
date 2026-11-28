@@ -1,8 +1,8 @@
 use super::*;
-use crate::tir::{BlockBuilder, DataType, PrimFuncBuilder, grid};
+use crate::ir::tir::{BlockBuilder, DataType, FunctionBuilder, grid};
 
-fn gemm() -> PrimFunc {
-    let mut func_builder = PrimFuncBuilder::new("main");
+fn gemm() -> Function {
+    let mut func_builder = FunctionBuilder::new("main");
     let a = func_builder.param("A", [128, 128], DataType::Float32);
     let b = func_builder.param("B", [128, 128], DataType::Float32);
     let c = func_builder.param("C", [128, 128], DataType::Float32);
@@ -34,7 +34,7 @@ fn arena_plumbing_works() {
     assert_eq!(schedule.get_loop_kind(i).unwrap(), ForKind::Parallel);
 
     // Round-trip through the tree representation keeps working.
-    let func = schedule.prim_func().expect("");
+    let func = schedule.function().expect("");
     assert!(func.to_string().contains("with T.block(\"C\")"));
 }
 
@@ -54,7 +54,7 @@ fn split_gemm_i() {
     assert_eq!(loops[0].name(), "i_0");
     assert_eq!(loops[1].name(), "i_1");
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for i_0 in T.serial(4):"), "{text}");
     assert!(text.contains("for i_1 in T.serial(32):"), "{text}");
     assert!(text.contains("i_0 * 32 + i_1"), "{text}");
@@ -71,7 +71,7 @@ fn reorder_gemm_i_k_j() {
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i", "k", "j"]);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     let i = text.find("for i in").unwrap();
     let k = text.find("for k in").unwrap();
     let j = text.find("for j in").unwrap();
@@ -109,7 +109,7 @@ fn fuse_gemm_i_j() {
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_fused", "k"]);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for i_fused in T.serial(16384):"), "{text}");
     assert!(text.contains("vi = T.axis.spatial(128, i_fused // 128)"), "{text}");
     assert!(text.contains("vj = T.axis.spatial(128, i_fused % 128)"), "{text}");
@@ -148,7 +148,7 @@ fn compute_at_gemm_j() {
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i", "j", "k"]);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for k in T.serial(128):"), "{text}");
     assert!(text.contains("vk = T.axis.reduce(128, k)"), "{text}");
 }
@@ -157,7 +157,7 @@ fn compute_at_gemm_j() {
 fn tree_arena_roundtrip() {
     let func = gemm();
     let schedule = Schedule::new(func.clone()).unwrap();
-    assert_eq!(schedule.prim_func().unwrap(), func);
+    assert_eq!(schedule.function().unwrap(), func);
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn split_nondivisible_uses_predicate() {
     assert_eq!(schedule.get_loop_extent(io).unwrap(), 3);
     assert_eq!(schedule.get_loop_extent(ii).unwrap(), 48);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for i_0 in T.serial(3):"), "{text}");
     assert!(text.contains("for i_1 in T.serial(48):"), "{text}");
     assert!(text.contains("# predicate: i_0 * 48 + i_1 < 128"), "{text}");
@@ -196,7 +196,7 @@ fn combined_split_reorder_parallel_vectorize() {
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_0", "j_0", "k", "i_1", "j_1"]);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for i_0 in T.parallel(4):"), "{text}");
     assert!(text.contains("for j_0 in T.serial(4):"), "{text}");
     assert!(text.contains("for k in T.serial(128):"), "{text}");
@@ -224,7 +224,7 @@ fn compute_at_after_split() {
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_0", "i_1", "j", "k"]);
 
-    let text = schedule.prim_func().unwrap().to_string();
+    let text = schedule.function().unwrap().to_string();
     assert!(text.contains("vi = T.axis.spatial(128, i_0 * 32 + i_1)"), "{text}");
 }
 

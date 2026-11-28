@@ -1,9 +1,9 @@
 use std::ffi::c_void;
 
+use luma_tvm::ir::te;
+use luma_tvm::ir::tir::stmt::seq;
+use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, grid};
 use luma_tvm::runtime::compile::c::{CCompileError, CompiledKernel};
-use luma_tvm::te;
-use luma_tvm::tir::stmt::seq;
-use luma_tvm::tir::{DataType, PrimFunc, PrimFuncBuilder, Schedule, grid};
 
 fn cc_available() -> bool {
     let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
@@ -22,14 +22,14 @@ macro_rules! require_cc {
     };
 }
 
-fn elementwise() -> PrimFunc {
+fn elementwise() -> Function {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
-fn matmul() -> PrimFunc {
+fn matmul() -> Function {
     let a = te::placeholder(vec![2, 3], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![3, 2], DataType::Float32, "B").unwrap();
     let k = te::reduce_axis("k", 3);
@@ -37,7 +37,7 @@ fn matmul() -> PrimFunc {
     te::lower(&c).unwrap()
 }
 
-fn chain() -> PrimFunc {
+fn chain() -> Function {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
@@ -68,7 +68,7 @@ fn scheduled_elementwise_runs() {
     let (outer, inner) = schedule.split(loop_var, 2).unwrap();
     schedule.parallel(outer).unwrap();
     schedule.vectorize(inner).unwrap();
-    let func = schedule.prim_func().unwrap();
+    let func = schedule.function().unwrap();
     let kernel = CompiledKernel::compile(&func).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
@@ -166,7 +166,7 @@ fn zero_sized_buffers_are_allowed() {
 #[test]
 fn multiple_outputs_follow_param_order() {
     require_cc!();
-    let mut builder = PrimFuncBuilder::new("main");
+    let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
     let c = builder.param("C", [4], DataType::Float32);
     let d = builder.param("D", [4], DataType::Float32);
@@ -185,7 +185,7 @@ fn multiple_outputs_follow_param_order() {
 #[test]
 fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
-    let mut builder = PrimFuncBuilder::new("main");
+    let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));

@@ -1,4 +1,4 @@
-use crate::tir::{Block, BlockStmt, Buffer, BufferId, Expr, ForKind, ForStmt, Stmt, Var};
+use crate::ir::tir::{Block, BlockStmt, Buffer, BufferId, Expr, ForKind, ForStmt, Stmt, Var};
 use std::collections::{HashMap, HashSet};
 
 impl Stmt {
@@ -107,7 +107,7 @@ fn collect_written(stmt: &Stmt, written: &mut HashSet<BufferId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tir::DataType;
+    use crate::ir::tir::DataType;
 
     #[test]
     fn written_buffers_covers_body_and_init() {

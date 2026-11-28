@@ -1,7 +1,7 @@
-use crate::tir::{DataType, TirError};
+use crate::ir::tir::{DataType, TirError};
 
 #[derive(Debug, thiserror::Error)]
-pub enum TeError {
+pub enum Error {
     #[error("unsupported: {0}")]
     Unsupported(String),
 
@@ -27,4 +27,4 @@ pub enum TeError {
     Tir(#[from] TirError),
 }
 
-pub type TeResult<T> = Result<T, TeError>;
+pub type Result<T> = std::result::Result<T, Error>;

@@ -1,5 +1,5 @@
-use crate::tir;
-use crate::tir::{Buffer, BufferId, Expr, ForKind, IterVar, LoopRef, TirError, TirResult, Var, VarId};
+use crate::ir::tir;
+use crate::ir::tir::{Buffer, BufferId, Expr, ForKind, IterVar, LoopRef, TirError, TirResult, Var, VarId};
 use std::collections::HashMap;
 
 /// Arena node index.
@@ -44,7 +44,7 @@ pub struct StoreStmt {
     pub value: Expr,
 }
 
-/// Flattened `crate::tir::Stmt`: statement children are node ids.
+/// Flattened `crate::ir::tir::Stmt`: statement children are node ids.
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Seq(Vec<NodeId>),
@@ -54,7 +54,7 @@ pub enum Stmt {
     Evaluate(Expr),
 }
 
-/// Flattened `crate::tir::Block`: `body` and `init` are node ids.
+/// Flattened `crate::ir::tir::Block`: `body` and `init` are node ids.
 #[derive(Clone, Debug)]
 pub struct Block {
     pub name: String,

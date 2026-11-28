@@ -4,7 +4,7 @@ pub mod stmt;
 pub mod var;
 use crate::id::define_id;
 use std::collections::HashMap;
-use std::fmt;
+pub use crate::ir::{AttrValue, TensorType, BinaryOp, CmpOp, DataType, FloatDType, IntDType, UnaryOp};
 
 // =============================================================================
 // Identifiers and scalar types
@@ -12,66 +12,6 @@ use std::fmt;
 
 define_id!(VarId);
 define_id!(BufferId);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DataType {
-    Bool,
-    Int32,
-    Int64,
-    /// The index type (i64): loop variables, block axes and index math.
-    Index,
-    Float16,
-    Float32,
-    /// A pointer/handle, used for buffer parameters.
-    Handle,
-}
-
-/// Integer types allowed on an `IntImm`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum IntDType {
-    I32,
-    I64,
-}
-
-/// Float types allowed on a `FloatImm`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FloatDType {
-    F16,
-    F32,
-}
-
-impl IntDType {
-    pub fn to_data_type(self) -> DataType {
-        match self {
-            IntDType::I32 => DataType::Int32,
-            IntDType::I64 => DataType::Int64,
-        }
-    }
-}
-
-impl FloatDType {
-    pub fn to_data_type(self) -> DataType {
-        match self {
-            FloatDType::F16 => DataType::Float16,
-            FloatDType::F32 => DataType::Float32,
-        }
-    }
-}
-
-impl fmt::Display for DataType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            DataType::Bool => "bool",
-            DataType::Int32 => "int32",
-            DataType::Int64 => "int64",
-            DataType::Index => "index",
-            DataType::Float16 => "float16",
-            DataType::Float32 => "float32",
-            DataType::Handle => "handle",
-        };
-        f.write_str(name)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Var {
@@ -89,41 +29,6 @@ impl Var {
 // =============================================================================
 // Expressions
 // =============================================================================
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CmpOp {
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-}
-
-/// Shared by TIR and TE expressions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BinaryOp {
-    Add,
-    Sub,
-    Mul,
-    /// Truncating integer division (same as TVM's `Div`).
-    Div,
-    /// Floor division, the semantics of TVM script's `//`.
-    FloorDiv,
-    /// Floor modulo, the semantics of TVM script's `%`.
-    Mod,
-    Max,
-    Min,
-    And,
-    Or,
-}
-
-/// Shared by TIR and TE expressions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum UnaryOp {
-    Neg,
-    Not,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -177,8 +82,7 @@ pub enum Expr {
 pub struct Buffer {
     pub id: BufferId,
     pub name: String,
-    pub shape: Vec<usize>,
-    pub dtype: DataType,
+    pub ty: TensorType,
 }
 
 // =============================================================================
@@ -276,28 +180,38 @@ pub struct Block {
     pub alloc_buffers: Vec<Buffer>,
 }
 
-// =============================================================================
-// Functions and modules
-// =============================================================================
-
+/// A TIR-level function parameter.
+///
+/// This is the only place where scalar variables and tensor buffers are
+/// unified: the function body still distinguishes `Var` (scalar) from
+/// `Buffer` (tensor storage).
 #[derive(Clone, Debug, PartialEq)]
-pub enum AttrValue {
-    Bool(bool),
-    Int(i64),
-    String(String),
+pub enum Param {
+    Var(Var),
+    Buffer(Buffer),
 }
 
+impl Param {
+    pub fn var(&self) -> Option<&Var> {
+        match self {
+            Param::Var(var) => Some(var),
+            Param::Buffer(_) => None,
+        }
+    }
+
+    pub fn buffer(&self) -> Option<&Buffer> {
+        match self {
+            Param::Buffer(buffer) => Some(buffer),
+            Param::Var(_) => None,
+        }
+    }
+}
+
+/// A TIR-level function.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PrimFunc {
-    pub params: Vec<Var>,
-
-    // Maps a parameter variable to the Buffer describing its tensor data.
-    pub buffer_map: HashMap<VarId, BufferId>,
-
-    // All buffers visible to this function, including parameter buffers and
-    // locally allocated buffers. A production IR may organize these separately.
+pub struct Function {
+    pub params: Vec<Param>,
     pub buffers: HashMap<BufferId, Buffer>,
-
     pub attrs: HashMap<String, AttrValue>,
     pub body: Stmt,
 }
