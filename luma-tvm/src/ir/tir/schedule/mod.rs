@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
+use crate::ir::AttrValue;
 use crate::ir::tir::expr;
 use crate::ir::tir::{
-    Buffer, BufferId, ForKind, Function, Param, TirError, TirResult, Var,
+    Buffer, BufferId, Error, ForKind, Function, Param, Result, Var,
     arena::{Node, NodeId},
 };
-use crate::ir::AttrValue;
 pub mod arena;
 mod handle;
 pub use handle::*;
@@ -24,7 +24,7 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    pub fn new(func: Function) -> TirResult<Self> {
+    pub fn new(func: Function) -> Result<Self> {
         let Function { params, buffers, attrs, body } = func;
 
         // 将 tir::Stmt 的 AST 转为 schdule 的图结构，方便修改
@@ -34,7 +34,7 @@ impl Schedule {
         Ok(schedule)
     }
 
-    pub fn function(self) -> TirResult<Function> {
+    pub fn function(self) -> Result<Function> {
         self.verify()?;
         let body = self.graph.to_tir()?;
         Ok(Function { params: self.params.clone(), buffers: self.buffers.clone(), attrs: self.attrs.clone(), body })
@@ -42,20 +42,20 @@ impl Schedule {
 }
 
 impl Schedule {
-    pub fn get_block(&self, name: impl Into<String>) -> TirResult<BlockRef> {
+    pub fn get_block(&self, name: impl Into<String>) -> Result<BlockRef> {
         // 根据 name 找到 node
         let name = name.into();
         let id = self.graph.find_block(&name)?;
         Ok(BlockRef::new(id, name))
     }
 
-    pub fn get_loops(&self, block_ref: &BlockRef) -> TirResult<Vec<LoopRef>> {
+    pub fn get_loops(&self, block_ref: &BlockRef) -> Result<Vec<LoopRef>> {
         // 根据 ref 中的 id 找到 node
-        let node = self.graph.node(block_ref.id).ok_or_else(|| TirError::BlockNotFound(block_ref.name.clone()))?;
+        let node = self.graph.node(block_ref.id).ok_or_else(|| Error::BlockNotFound(block_ref.name.clone()))?;
 
         // node 类型必须是 BlockStmt
         if !matches!(node.stmt(), arena::Stmt::Block(_)) {
-            Err(TirError::MalformedIr(format!("node {} is not a block statement", block_ref.id)))?
+            Err(Error::MalformedIr(format!("node {} is not a block statement", block_ref.id)))?
         }
 
         // 取出这个 node 之前的所有 For 循环
@@ -63,78 +63,78 @@ impl Schedule {
     }
 
     /// 输入 NodeId，取出对应的 ForStmt
-    pub fn as_for(&self, id: arena::NodeId) -> TirResult<&arena::ForStmt> {
+    pub fn as_for(&self, id: arena::NodeId) -> Result<&arena::ForStmt> {
         match self.as_stmt(id)? {
             arena::Stmt::For(for_) => Ok(for_),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a loop"))),
+            _ => Err(Error::MalformedIr(format!("node {id} is not a loop"))),
         }
     }
 
     /// 输入 NodeId，取出 BlockStmt 里的 Block
-    pub fn as_block(&self, id: arena::NodeId) -> TirResult<&arena::Block> {
+    pub fn as_block(&self, id: arena::NodeId) -> Result<&arena::Block> {
         match self.as_stmt(id)? {
             arena::Stmt::Block(br) => Ok(&br.block),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a block statement"))),
+            _ => Err(Error::MalformedIr(format!("node {id} is not a block statement"))),
         }
     }
 
-    pub fn as_block_stmt(&self, id: arena::NodeId) -> TirResult<&arena::BlockStmt> {
+    pub fn as_block_stmt(&self, id: arena::NodeId) -> Result<&arena::BlockStmt> {
         match self.as_stmt(id)? {
             arena::Stmt::Block(br) => Ok(br),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a block statement"))),
+            _ => Err(Error::MalformedIr(format!("node {id} is not a block statement"))),
         }
     }
 
-    pub fn as_store(&self, id: arena::NodeId) -> TirResult<&arena::StoreStmt> {
+    pub fn as_store(&self, id: arena::NodeId) -> Result<&arena::StoreStmt> {
         match self.as_stmt(id)? {
             arena::Stmt::Store(store) => Ok(store),
-            _ => Err(TirError::MalformedIr(format!("node {id} is not a buffer store"))),
+            _ => Err(Error::MalformedIr(format!("node {id} is not a buffer store"))),
         }
     }
 
-    fn as_stmt(&self, id: arena::NodeId) -> TirResult<&arena::Stmt> {
-        self.graph.node(id).map(|node| node.stmt()).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
+    fn as_stmt(&self, id: arena::NodeId) -> Result<&arena::Stmt> {
+        self.graph.node(id).map(|node| node.stmt()).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))
     }
 
-    fn node(&self, id: arena::NodeId) -> TirResult<&Node> {
-        self.graph.node(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))
+    fn node(&self, id: arena::NodeId) -> Result<&Node> {
+        self.graph.node(id).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))
     }
 
-    pub fn get_loop_extent(&self, lop: LoopRef) -> TirResult<usize> {
+    pub fn get_loop_extent(&self, lop: LoopRef) -> Result<usize> {
         Ok(self.as_for(lop.id)?.len)
     }
 
-    pub fn get_loop_kind(&self, lop: LoopRef) -> TirResult<ForKind> {
+    pub fn get_loop_kind(&self, lop: LoopRef) -> Result<ForKind> {
         Ok(self.as_for(lop.id)?.kind)
     }
 
-    pub fn get_loop_var(&self, lop: LoopRef) -> TirResult<&Var> {
+    pub fn get_loop_var(&self, lop: LoopRef) -> Result<&Var> {
         Ok(&self.as_for(lop.id)?.var)
     }
 }
 
 impl Schedule {
-    pub fn parallel(&mut self, lop: LoopRef) -> TirResult<()> {
+    pub fn parallel(&mut self, lop: LoopRef) -> Result<()> {
         self.set_loop_kind(&lop, ForKind::Parallel)
     }
 
-    pub fn vectorize(&mut self, lop: LoopRef) -> TirResult<()> {
+    pub fn vectorize(&mut self, lop: LoopRef) -> Result<()> {
         self.set_loop_kind(&lop, ForKind::Vectorized)
     }
 
-    pub fn unroll(&mut self, lop: LoopRef) -> TirResult<()> {
+    pub fn unroll(&mut self, lop: LoopRef) -> Result<()> {
         self.set_loop_kind(&lop, ForKind::Unrolled)
     }
 
-    pub fn serial(&mut self, lop: LoopRef) -> TirResult<()> {
+    pub fn serial(&mut self, lop: LoopRef) -> Result<()> {
         self.set_loop_kind(&lop, ForKind::Serial)
     }
 
-    fn set_loop_kind(&mut self, lop: &LoopRef, kind: ForKind) -> TirResult<()> {
-        let node = self.graph.node_mut(lop.id).ok_or_else(|| TirError::LoopNotFound(lop.var.name.clone()))?;
+    fn set_loop_kind(&mut self, lop: &LoopRef, kind: ForKind) -> Result<()> {
+        let node = self.graph.node_mut(lop.id).ok_or_else(|| Error::LoopNotFound(lop.var.name.clone()))?;
         match &mut node.stmt {
             arena::Stmt::For(for_) => for_.kind = kind,
-            _ => return Err(TirError::MalformedIr(format!("node {} is not a loop", lop.id))),
+            _ => return Err(Error::MalformedIr(format!("node {} is not a loop", lop.id))),
         }
         self.debug_verify();
         Ok(())
@@ -142,9 +142,9 @@ impl Schedule {
 }
 
 impl Schedule {
-    pub fn split(&mut self, lop_ref: LoopRef, factor: usize) -> TirResult<(LoopRef, LoopRef)> {
+    pub fn split(&mut self, lop_ref: LoopRef, factor: usize) -> Result<(LoopRef, LoopRef)> {
         if factor == 0 {
-            return Err(TirError::InvalidFactor(factor));
+            return Err(Error::InvalidFactor(factor));
         }
 
         // 获取目标 lop 所使用的变量、迭代长度、之前的 body node 以及父 node
@@ -155,7 +155,7 @@ impl Schedule {
         // 必须要求可以整除
         let divisible = len % factor == 0;
         if !divisible && !self.is_predicable(old_body)? {
-            return Err(TirError::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
+            return Err(Error::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
         }
         let outer_len = len.div_ceil(factor);
 
@@ -195,9 +195,9 @@ impl Schedule {
         Ok((LoopRef::new(outer, var0), LoopRef::new(inner, var1)))
     }
 
-    pub fn fuse(&mut self, lops: &[LoopRef]) -> TirResult<LoopRef> {
+    pub fn fuse(&mut self, lops: &[LoopRef]) -> Result<LoopRef> {
         if lops.len() < 2 {
-            return Err(TirError::InvalidFuse("fuse requires at least two loops".to_string()));
+            return Err(Error::InvalidFuse("fuse requires at least two loops".to_string()));
         }
 
         // 校验从外到内的连续 For 链，并收集 var/len
@@ -210,17 +210,17 @@ impl Schedule {
             if let Some(next) = lops.get(i + 1)
                 && for_.body != next.id
             {
-                return Err(TirError::InvalidFuse(format!("loop `{}` does not wrap loop `{}`", lop.name(), next.name())));
+                return Err(Error::InvalidFuse(format!("loop `{}` does not wrap loop `{}`", lop.name(), next.name())));
             }
         }
 
         if lens.contains(&0) {
-            return Err(TirError::InvalidFuse("cannot fuse zero-length loops".to_string()));
+            return Err(Error::InvalidFuse("cannot fuse zero-length loops".to_string()));
         }
         let total_len = lens
             .iter()
             .try_fold(1usize, |acc, &len| acc.checked_mul(len))
-            .ok_or_else(|| TirError::InvalidFuse("fused length overflows usize".to_string()))?;
+            .ok_or_else(|| Error::InvalidFuse("fused length overflows usize".to_string()))?;
 
         let parent = self.node(lops[0].id)?.parent();
         let innermost = lops.last().unwrap();
@@ -255,7 +255,7 @@ impl Schedule {
         Ok(LoopRef::new(fused, fused_var))
     }
 
-    pub fn reorder(&mut self, block_ref: &BlockRef, order: &[LoopRef]) -> TirResult<()> {
+    pub fn reorder(&mut self, block_ref: &BlockRef, order: &[LoopRef]) -> Result<()> {
         // 原始 loop 顺序
         let old_loops: Vec<NodeId> = self.get_loops(block_ref)?.into_iter().map(|lop| lop.id).collect();
 
@@ -266,7 +266,7 @@ impl Schedule {
         sorted_new.sort();
         sorted_old.sort();
         if sorted_new != sorted_old {
-            return Err(TirError::InvalidReorder(block_ref.name.clone()));
+            return Err(Error::InvalidReorder(block_ref.name.clone()));
         }
 
         if old_loops.is_empty() {
@@ -276,7 +276,7 @@ impl Schedule {
         // 只支持连续嵌套的 For 链
         for pair in old_loops.windows(2) {
             if self.as_for(pair[0])?.body != pair[1] {
-                return Err(TirError::InvalidReorder(block_ref.name.clone()));
+                return Err(Error::InvalidReorder(block_ref.name.clone()));
             }
         }
 
@@ -286,11 +286,10 @@ impl Schedule {
         // 新链：new_loops[i].body -> new_loops[i+1]，最后一个指向原 body
         for i in 0..new_loops.len() {
             let next = if i + 1 < new_loops.len() { new_loops[i + 1] } else { body };
-            let node =
-                self.graph.node_mut(new_loops[i]).ok_or_else(|| TirError::MalformedIr(format!("node {} is missing", new_loops[i])))?;
+            let node = self.graph.node_mut(new_loops[i]).ok_or_else(|| Error::MalformedIr(format!("node {} is missing", new_loops[i])))?;
             match &mut node.stmt {
                 arena::Stmt::For(for_) => for_.body = next,
-                _ => return Err(TirError::MalformedIr(format!("node {} is not a loop", new_loops[i]))),
+                _ => return Err(Error::MalformedIr(format!("node {} is not a loop", new_loops[i]))),
             }
         }
 
@@ -305,19 +304,19 @@ impl Schedule {
         Ok(())
     }
 
-    pub fn compute_at(&mut self, block: BlockRef, lop: LoopRef) -> TirResult<()> {
+    pub fn compute_at(&mut self, block: BlockRef, lop: LoopRef) -> Result<()> {
         let loops = self.get_loops(&block)?;
 
         // 目标必须是 block 的祖先循环
         let target_index = loops
             .iter()
             .position(|item| item.id == lop.id)
-            .ok_or_else(|| TirError::LoopNotAncestor { block: block.name.clone(), loop_: lop.name().to_string() })?;
+            .ok_or_else(|| Error::LoopNotAncestor { block: block.name.clone(), loop_: lop.name().to_string() })?;
 
         // 已经是目标循环的直接 body，什么都不用做
         if target_index == loops.len() - 1 {
             if self.as_for(lop.id)?.body != block.id {
-                return Err(TirError::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
+                return Err(Error::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
             }
             self.debug_verify();
             return Ok(());
@@ -328,15 +327,15 @@ impl Schedule {
 
         // 只支持 target -> inner_loops -> block 连续嵌套
         if self.as_for(target.id)?.body != inner_loops[0].id {
-            return Err(TirError::Unsupported("compute_at requires a contiguous loop chain".to_string()));
+            return Err(Error::Unsupported("compute_at requires a contiguous loop chain".to_string()));
         }
         for pair in inner_loops.windows(2) {
             if self.as_for(pair[0].id)?.body != pair[1].id {
-                return Err(TirError::Unsupported("compute_at requires a contiguous loop chain".to_string()));
+                return Err(Error::Unsupported("compute_at requires a contiguous loop chain".to_string()));
             }
         }
         if self.as_for(inner_loops.last().unwrap().id)?.body != block.id {
-            return Err(TirError::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
+            return Err(Error::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
         }
 
         // 为内层循环生成新变量，替换 block 里对旧变量的引用

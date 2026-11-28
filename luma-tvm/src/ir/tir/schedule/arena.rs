@@ -1,5 +1,5 @@
 use crate::ir::tir;
-use crate::ir::tir::{Buffer, BufferId, Expr, ForKind, IterVar, LoopRef, TirError, TirResult, Var, VarId};
+use crate::ir::tir::{Buffer, BufferId, Error, Expr, ForKind, IterVar, LoopRef, Result, Var, VarId};
 use std::collections::HashMap;
 
 /// Arena node index.
@@ -92,21 +92,21 @@ pub struct Graph {
 }
 
 impl Graph {
-    pub fn from_tir(stmt: tir::Stmt) -> TirResult<Self> {
+    pub fn from_tir(stmt: tir::Stmt) -> Result<Self> {
         let mut nodes = Vec::new();
         let root = tir_to_arena(stmt, None, &mut nodes)?;
         Ok(Self { nodes, root })
     }
 
-    pub fn to_tir(self) -> TirResult<tir::Stmt> {
+    pub fn to_tir(self) -> Result<tir::Stmt> {
         let mut nodes = self.nodes;
         let id = self.root;
         arena_to_tir(&mut nodes, id)
     }
 
     /// 找到 Graph 中的 BlockStmt 中 block.name == name 的这个 Stmt 的 NodeId
-    pub fn find_block(&self, name: &str) -> TirResult<NodeId> {
-        find_block(self, self.root, name).ok_or_else(|| TirError::BlockNotFound(name.to_string()))
+    pub fn find_block(&self, name: &str) -> Result<NodeId> {
+        find_block(self, self.root, name).ok_or_else(|| Error::BlockNotFound(name.to_string()))
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
@@ -148,10 +148,10 @@ impl Graph {
     }
 
     /// 将 node id 以及其所有 child 结点的 var 替换为 Expr
-    pub(crate) fn substitute(&mut self, id: NodeId, map: &HashMap<VarId, Expr>) -> TirResult<()> {
+    pub(crate) fn substitute(&mut self, id: NodeId, map: &HashMap<VarId, Expr>) -> Result<()> {
         let mut children = Vec::new();
 
-        let node = self.node_mut(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))?;
+        let node = self.node_mut(id).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))?;
 
         match &mut node.stmt {
             Stmt::Seq(ids) => children = ids.clone(),
@@ -181,12 +181,12 @@ impl Graph {
 
     /// From: [parent] -> [old]
     /// To:   [parent] -> [new]
-    pub(crate) fn replace_child_or_root(&mut self, parent: Option<NodeId>, old: NodeId, new: NodeId) -> TirResult<()> {
+    pub(crate) fn replace_child_or_root(&mut self, parent: Option<NodeId>, old: NodeId, new: NodeId) -> Result<()> {
         match parent {
             Some(parent_id) => {
                 // parent -> old
                 let parent_node =
-                    self.node_mut(parent_id).ok_or_else(|| TirError::MalformedIr(format!("parent node {parent_id} is missing")))?;
+                    self.node_mut(parent_id).ok_or_else(|| Error::MalformedIr(format!("parent node {parent_id} is missing")))?;
 
                 // 在 parent 的结构中找到 old，因为不确定 parent 是什么 Stmt
                 match &mut parent_node.stmt {
@@ -194,12 +194,12 @@ impl Graph {
                         let slot = children
                             .iter_mut()
                             .find(|child| **child == old)
-                            .ok_or_else(|| TirError::MalformedIr(format!("node {old} is not a child of {parent_id}")))?;
+                            .ok_or_else(|| Error::MalformedIr(format!("node {old} is not a child of {parent_id}")))?;
                         *slot = new;
                     }
                     Stmt::For(for_) => {
                         if for_.body != old {
-                            Err(TirError::MalformedIr(format!("node {old} is not the body of loop {parent_id}")))?;
+                            Err(Error::MalformedIr(format!("node {old} is not the body of loop {parent_id}")))?;
                         }
                         for_.body = new;
                     }
@@ -209,39 +209,39 @@ impl Graph {
                         } else if br.block.init == Some(old) {
                             br.block.init = Some(new);
                         } else {
-                            Err(TirError::MalformedIr(format!("node {old} is not a child of block statement {parent_id}")))?;
+                            Err(Error::MalformedIr(format!("node {old} is not a child of block statement {parent_id}")))?;
                         }
                     }
                     // 不可能有 child node
                     Stmt::Store(_) | Stmt::Evaluate(_) => {
-                        Err(TirError::MalformedIr(format!("node {parent_id} cannot have children")))?;
+                        Err(Error::MalformedIr(format!("node {parent_id} cannot have children")))?;
                     }
                 }
             }
             // old 没有 parent，一定是 root！
             None => {
                 if self.root != old {
-                    Err(TirError::MalformedIr(format!("node {old} is not the root")))?;
+                    Err(Error::MalformedIr(format!("node {old} is not the root")))?;
                 }
                 // old 是原来的 root，没有 parent，直接将 new 设置为 root
                 self.root = new;
             }
         }
 
-        let new_node = self.node_mut(new).ok_or_else(|| TirError::MalformedIr(format!("replacement node {new} is missing")))?;
+        let new_node = self.node_mut(new).ok_or_else(|| Error::MalformedIr(format!("replacement node {new} is missing")))?;
         new_node.parent = parent;
         Ok(())
     }
 
     /// 将 child 结点的 parent 设置为 parent
-    pub(crate) fn set_parent(&mut self, child: NodeId, parent: Option<NodeId>) -> TirResult<()> {
-        let node = self.node_mut(child).ok_or_else(|| TirError::MalformedIr(format!("node {child} is missing")))?;
+    pub(crate) fn set_parent(&mut self, child: NodeId, parent: Option<NodeId>) -> Result<()> {
+        let node = self.node_mut(child).ok_or_else(|| Error::MalformedIr(format!("node {child} is missing")))?;
         node.parent = parent;
         Ok(())
     }
 }
 
-fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<Node>>) -> TirResult<NodeId> {
+fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<Node>>) -> Result<NodeId> {
     // Reserve the id first so children can point back to it.
     let index = nodes.len();
     let id = NodeId::from_index(index);
@@ -251,7 +251,7 @@ fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<
     let flat = match stmt {
         tir::Stmt::Seq(stmts) => {
             // tir 的 Seq，直接递归其中的子 stmts
-            let children = stmts.into_iter().map(|stmt| tir_to_arena(stmt, Some(id), nodes)).collect::<TirResult<Vec<_>>>()?;
+            let children = stmts.into_iter().map(|stmt| tir_to_arena(stmt, Some(id), nodes)).collect::<Result<Vec<_>>>()?;
             Stmt::Seq(children)
         }
         tir::Stmt::For(for_) => {
@@ -288,12 +288,12 @@ fn tir_to_arena(stmt: tir::Stmt, parent: Option<NodeId>, nodes: &mut Vec<Option<
     Ok(id)
 }
 
-fn arena_to_tir(nodes: &mut Vec<Option<Node>>, id: NodeId) -> TirResult<tir::Stmt> {
+fn arena_to_tir(nodes: &mut Vec<Option<Node>>, id: NodeId) -> Result<tir::Stmt> {
     let node = nodes[id.0].take().expect("");
 
     match node.stmt {
         Stmt::Seq(children) => {
-            Ok(tir::Stmt::Seq(children.into_iter().map(|child| arena_to_tir(nodes, child)).collect::<TirResult<Vec<_>>>()?))
+            Ok(tir::Stmt::Seq(children.into_iter().map(|child| arena_to_tir(nodes, child)).collect::<Result<Vec<_>>>()?))
         }
         Stmt::For(for_) => Ok(tir::Stmt::For(tir::ForStmt {
             kind: for_.kind,

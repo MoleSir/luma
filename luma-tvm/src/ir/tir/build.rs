@@ -1,6 +1,5 @@
 use crate::ir::tir::{
-    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Expr, ForKind, ForStmt, Function, IterVar, Param, Stmt, TirError, TirResult,
-    Var,
+    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, Result, Stmt, Var,
 };
 use std::collections::HashMap;
 
@@ -77,12 +76,12 @@ impl BlockBuilder {
         self
     }
 
-    pub fn build(self, name: impl Into<String>) -> TirResult<Stmt> {
+    pub fn build(self, name: impl Into<String>) -> Result<Stmt> {
         let name = name.into();
         let BlockBuilder { axes, init, alloc_buffers, predicate, body } = self;
 
         // 取出 body 计算部分
-        let body = body.ok_or_else(|| TirError::MissingBody(name.clone()))?;
+        let body = body.ok_or_else(|| Error::MissingBody(name.clone()))?;
 
         // 拆开对应的 itervar 和 expr
         let mut domains = HashMap::new();

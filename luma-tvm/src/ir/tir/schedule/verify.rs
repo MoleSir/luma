@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
 use crate::ir::tir::{
-    Expr, Schedule, TirError, TirResult, VarId,
+    Error, Expr, Result, Schedule, VarId,
     arena::{self, NodeId},
     expr,
 };
 
 impl Schedule {
     /// 检查 arena 的父子链接、block 唯一性和表达式作用域。
-    pub fn verify(&self) -> TirResult<()> {
+    pub fn verify(&self) -> Result<()> {
         let mut seen = HashSet::new();
         let mut block_names = HashSet::new();
         let mut scope: HashSet<VarId> = self.params.iter().filter_map(|param| param.var().map(|var| var.id)).collect();
@@ -17,7 +17,7 @@ impl Schedule {
 
         for (id, node) in self.graph.nodes.iter().enumerate() {
             if node.is_some() && !seen.contains(&NodeId::from_index(id)) {
-                return Err(TirError::MalformedIr(format!("node {id} is unreachable")));
+                return Err(Error::MalformedIr(format!("node {id} is unreachable")));
             }
         }
         Ok(())
@@ -30,14 +30,14 @@ impl Schedule {
         seen: &mut HashSet<NodeId>,
         block_names: &mut HashSet<String>,
         scope: &mut HashSet<VarId>,
-    ) -> TirResult<()> {
+    ) -> Result<()> {
         if !seen.insert(id) {
-            return Err(TirError::MalformedIr(format!("node {id} is reachable more than once")));
+            return Err(Error::MalformedIr(format!("node {id} is reachable more than once")));
         }
 
         let node = self.node(id)?;
         if node.parent() != expected_parent {
-            return Err(TirError::MalformedIr(format!("node {id} has a stale parent link")));
+            return Err(Error::MalformedIr(format!("node {id} has a stale parent link")));
         }
 
         match node.stmt() {
@@ -48,17 +48,17 @@ impl Schedule {
             }
             arena::Stmt::For(for_) => {
                 if !scope.insert(for_.var.id) {
-                    return Err(TirError::MalformedIr(format!("var `{}` is bound twice", for_.var.name)));
+                    return Err(Error::MalformedIr(format!("var `{}` is bound twice", for_.var.name)));
                 }
                 self.verify_node(for_.body, Some(id), seen, block_names, scope)?;
                 scope.remove(&for_.var.id);
             }
             arena::Stmt::Block(br) => {
                 if !block_names.insert(br.block.name.clone()) {
-                    return Err(TirError::DuplicateBlockName(br.block.name.clone()));
+                    return Err(Error::DuplicateBlockName(br.block.name.clone()));
                 }
                 if br.iter_values.len() != br.block.iter_vars.len() {
-                    return Err(TirError::MalformedIr(format!(
+                    return Err(Error::MalformedIr(format!(
                         "block `{}` has {} iter_values for {} axes",
                         br.block.name,
                         br.iter_values.len(),
@@ -73,7 +73,7 @@ impl Schedule {
                 let mut inserted = Vec::with_capacity(br.block.iter_vars.len());
                 for iter in &br.block.iter_vars {
                     if !scope.insert(iter.var.id) {
-                        return Err(TirError::MalformedIr(format!("var `{}` is bound twice", iter.var.name)));
+                        return Err(Error::MalformedIr(format!("var `{}` is bound twice", iter.var.name)));
                     }
                     inserted.push(iter.var.id);
                 }
@@ -96,11 +96,11 @@ impl Schedule {
         Ok(())
     }
 
-    fn check_expr_scope(&self, expr: &Expr, scope: &HashSet<VarId>) -> TirResult<()> {
+    fn check_expr_scope(&self, expr: &Expr, scope: &HashSet<VarId>) -> Result<()> {
         let mut free = HashSet::new();
         Self::collect_free_vars(expr, &mut free);
         if let Some(var) = free.into_iter().find(|var| !scope.contains(var)) {
-            return Err(TirError::MalformedIr(format!("expression references out-of-scope var {var:?}")));
+            return Err(Error::MalformedIr(format!("expression references out-of-scope var {var:?}")));
         }
         Ok(())
     }
@@ -138,7 +138,7 @@ impl Schedule {
         debug_assert!(self.verify().is_ok(), "schedule invariants violated");
     }
 
-    pub(crate) fn is_predicable(&self, id: NodeId) -> TirResult<bool> {
+    pub(crate) fn is_predicable(&self, id: NodeId) -> Result<bool> {
         Ok(match self.node(id)?.stmt() {
             arena::Stmt::Seq(children) => {
                 for child in children {
@@ -154,10 +154,10 @@ impl Schedule {
         })
     }
 
-    pub(crate) fn add_predicate(&mut self, id: NodeId, cond: &Expr) -> TirResult<()> {
+    pub(crate) fn add_predicate(&mut self, id: NodeId, cond: &Expr) -> Result<()> {
         let mut children = Vec::new();
         {
-            let node = self.graph.node_mut(id).ok_or_else(|| TirError::MalformedIr(format!("node {id} is missing")))?;
+            let node = self.graph.node_mut(id).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))?;
             match &mut node.stmt {
                 arena::Stmt::Seq(ids) => children = ids.clone(),
                 arena::Stmt::For(for_) => children.push(for_.body),
@@ -168,7 +168,7 @@ impl Schedule {
                     };
                 }
                 arena::Stmt::Store(_) | arena::Stmt::Evaluate(_) => {
-                    return Err(TirError::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
+                    return Err(Error::Unsupported("split predication requires the loop body to consist of blocks".to_string()));
                 }
             }
         }

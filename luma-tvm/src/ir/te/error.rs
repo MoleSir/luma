@@ -1,4 +1,4 @@
-use crate::ir::tir::{DataType, TirError};
+use crate::ir::tir::DataType;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -24,7 +24,7 @@ pub enum Error {
     InvalidAxis(String),
 
     #[error(transparent)]
-    Tir(#[from] TirError),
+    Tir(#[from] crate::ir::tir::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

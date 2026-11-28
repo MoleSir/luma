@@ -1,5 +1,5 @@
-use std::fmt;
 use crate::id::define_id;
+use std::fmt;
 
 define_id!(FuncId);
 

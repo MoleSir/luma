@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use crate::ir::{FuncId, DataType, TensorType, AttrValue};
 use crate::id::define_id;
+use crate::ir::{AttrValue, DataType, FuncId, TensorType};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -36,6 +36,18 @@ impl Value {
     }
 }
 
+impl From<Value> for Expr {
+    fn from(value: Value) -> Self {
+        Expr::Value(value.id)
+    }
+}
+
+impl From<&Value> for Expr {
+    fn from(value: &Value) -> Self {
+        Expr::Value(value.id)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
     /// A scalar value, e.g. an integer index or a boolean predicate.
@@ -52,13 +64,11 @@ impl ValueType {
     }
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
     pub dst: Value,
     pub expr: Expr,
 }
-
 
 /// A Relax-level function: parameters, a sequence of SSA definitions, and a
 /// return expression.
@@ -81,7 +91,7 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{FuncId, DataType, TensorType};
+    use crate::ir::{DataType, FuncId, TensorType};
 
     #[test]
     fn call_tir_binds_a_value() {

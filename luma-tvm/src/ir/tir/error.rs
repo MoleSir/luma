@@ -1,5 +1,5 @@
 #[derive(Debug, thiserror::Error)]
-pub enum TirError {
+pub enum Error {
     #[error("block `{0}` has no body")]
     MissingBody(String),
 
@@ -37,4 +37,4 @@ pub enum TirError {
     IndexCountMismatch { buffer: String, expected: usize, got: usize },
 }
 
-pub type TirResult<T> = std::result::Result<T, TirError>;
+pub type Result<T> = std::result::Result<T, Error>;

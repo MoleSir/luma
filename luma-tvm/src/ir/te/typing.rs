@@ -1,7 +1,7 @@
 use super::{Error, Result};
 use crate::id::define_id;
-use crate::ir::{BinaryOp, CmpOp, DataType, FloatDType, IntDType, UnaryOp};
 use crate::ir::tir::{IterVar, Var, VarId};
+use crate::ir::{BinaryOp, CmpOp, DataType, FloatDType, IntDType, UnaryOp};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
