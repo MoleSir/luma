@@ -117,9 +117,9 @@ impl TensorType {
         self.shape.len()
     }
 
-    /// Number of elements. Returns `None` if the shape overflows `usize`.
-    pub fn numel(&self) -> Option<usize> {
-        self.shape.iter().try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+    /// Number of elements
+    pub fn num_elements(&self) -> usize {
+        self.shape.iter().product()
     }
 }
 

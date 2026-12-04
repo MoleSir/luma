@@ -1,11 +1,7 @@
 pub mod c;
 pub mod rust;
 use crate::{
-    ir::{
-        DataType, FuncId,
-        relax::{self, ValueId, ValueType},
-        tir::Function,
-    },
+    ir::{DataType, FuncId, relax::{self, ValueId, ValueType}, tir::Function},
     module::{FuncBody, Module, ModuleError},
 };
 use luma_tensor::{DType, Device, DynTensor};
@@ -18,10 +14,11 @@ use std::collections::HashMap;
 /// small — compilation produces `Self`, and `execute` runs one call.
 pub trait CompileBackend: Sized {
     type Dev: Device;
+    type Options: Sized + Default;
     type Error: std::error::Error;
 
     /// Compile `func` for `device`. The backend instance is the compiled artifact.
-    fn compile(func: &Function, device: &Self::Dev) -> Result<Self, Self::Error>;
+    fn compile(func: &Function, device: &Self::Dev, options: &Self::Options) -> Result<Self, Self::Error>;
 
     /// Run one call.
     ///
@@ -41,13 +38,13 @@ enum RuntimeValue<D: Device> {
 }
 
 impl<B: CompileBackend> ModuleExecutor<B> {
-    pub fn compile(module: Module, device: &B::Dev) -> ModuleExecuteResult<Self> {
+    pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> ModuleExecuteResult<Self> {
         module.validate()?;
 
         let mut kernels = HashMap::new();
         for module_func in module.functions() {
             if let FuncBody::Tir(func) = &module_func.body {
-                let kernel = B::compile(func, device).map_err(|err| ModuleExecuteError::Backend(err.to_string()))?;
+                let kernel = B::compile(func, device, options).map_err(|err| ModuleExecuteError::Backend(err.to_string()))?;
                 kernels.insert(module_func.id, kernel);
             }
         }

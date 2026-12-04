@@ -1,48 +1,50 @@
-mod driver;
 mod error;
 mod kernel;
-mod lower;
-
-pub use driver::{CompileOptions, OpenMpPolicy};
+mod codegen;
 pub use error::{CCompileError, CCompileResult};
 pub use kernel::CompiledKernel;
-use kernel::{KernelPlan, buffer_numel};
-pub use lower::{GenerateC, generate_c};
-
+pub use codegen::{GenerateC, generate_c};
 use super::CompileBackend;
 use crate::ir::tir::{DataType, Function, Param, ParamKind};
 use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::sync::RwLockReadGuard;
 
 /// C JIT backend targeting luma's CPU device.
 pub struct CpuBackend {
     device: Cpu,
     kernel: CompiledKernel,
-    plan: KernelPlan,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenMpPolicy {
+    /// Use OpenMP when the generated kernel has parallel/vectorized loops and
+    /// fall back to a serial build if the compiler rejects the flag.
+    #[default]
+    Auto,
+    /// Always pass `-fopenmp`; do not retry on failure.
+    Enable,
+    /// Never pass `-fopenmp`.
+    Disable,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CCompileOptions {
+    /// C compiler executable. `None` reads `$LUMA_TVM_CC`, then falls back to `cc`.
+    pub cc: Option<PathBuf>,
+    /// Extra compiler flags appended after the defaults.
+    pub extra_flags: Vec<String>,
+    pub openmp: OpenMpPolicy,
+    /// Keep the generated source (and the temporary directory) for debugging.
+    pub keep_source: bool,
 }
 
 impl CpuBackend {
-    pub fn compile_with(func: &Function, device: &Cpu, options: &CompileOptions) -> CCompileResult<Self> {
-        let plan = KernelPlan::new(func)?;
-
-        for param in plan.params() {
-            match &param.kind {
-                ParamKind::Scalar(var) => {
-                    return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.dtype });
-                }
-                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
-                    data_to_dtype(buffer.ty.dtype)?;
-                }
-            }
-        }
-        if plan.output_count() == 0 {
-            return Err(CCompileError::NoOutputs);
-        }
-
-        let kernel = CompiledKernel::compile_with(func, options)?;
-        Ok(Self { device: device.clone(), kernel, plan })
+    pub fn compile_with(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
+        let kernel = CompiledKernel::compile(func, options)?;
+        Ok(Self { device: device.clone(), kernel })
     }
 
     pub fn device(&self) -> &Cpu {
@@ -54,11 +56,11 @@ impl CpuBackend {
     }
 
     fn execute_impl(&self, inputs: &[DynTensor<Cpu>]) -> CCompileResult<Vec<DynTensor<Cpu>>> {
-        if inputs.len() != self.plan.input_count() {
-            return Err(CCompileError::InputCount { expected: self.plan.input_count(), got: inputs.len() });
+        if inputs.len() != self.kernel.input_count() {
+            return Err(CCompileError::InputCount { expected: self.kernel.input_count(), got: inputs.len() });
         }
 
-        let input_params: Vec<&Param> = self.plan.inputs().collect();
+        let input_params: Vec<&Param> = self.kernel.inputs().collect();
         for (index, (input, param)) in inputs.iter().zip(&input_params).enumerate() {
             let buffer = param.buffer().expect("input plan entries always carry a buffer");
             let expected = data_to_dtype(buffer.ty.dtype)?;
@@ -110,11 +112,11 @@ impl CpuBackend {
             }
         }
 
-        let output_params: Vec<&Param> = self.plan.outputs().collect();
+        let output_params: Vec<&Param> = self.kernel.outputs().collect();
         let mut outputs: Vec<OutputBuffer> = Vec::with_capacity(output_params.len());
         for param in &output_params {
             let buffer = param.buffer().expect("output plan entries always carry a buffer");
-            let len = buffer_numel(buffer)?;
+            let len = buffer.ty.num_elements();
             outputs.push(match data_to_dtype(buffer.ty.dtype)? {
                 luma_tensor::DType::F32 => OutputBuffer::F32(vec![0.0; len]),
                 luma_tensor::DType::I32 => OutputBuffer::I32(vec![0; len]),
@@ -123,10 +125,10 @@ impl CpuBackend {
             });
         }
 
-        let mut args: Vec<*mut c_void> = Vec::with_capacity(self.plan.params().len());
+        let mut args: Vec<*mut c_void> = Vec::with_capacity(self.kernel.params().len());
         let mut input_index = 0;
         let mut output_index = 0;
-        for param in self.plan.params() {
+        for param in self.kernel.params() {
             match &param.kind {
                 ParamKind::Input(_) => {
                     args.push(prepared[input_index].pointer());
@@ -166,10 +168,11 @@ impl CpuBackend {
 
 impl CompileBackend for CpuBackend {
     type Dev = Cpu;
+    type Options = CCompileOptions;
     type Error = CCompileError;
 
-    fn compile(func: &Function, device: &Cpu) -> CCompileResult<Self> {
-        Self::compile_with(func, device, &CompileOptions::default())
+    fn compile(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
+        Self::compile_with(func, device, options)
     }
 
     fn execute(&self, inputs: &[DynTensor<Cpu>]) -> CCompileResult<Vec<DynTensor<Cpu>>> {

@@ -5,7 +5,7 @@ use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::{DataType, Schedule};
 use luma_tvm::runtime::compile::CompileBackend;
-use luma_tvm::runtime::compile::c::{CompileOptions, CpuBackend};
+use luma_tvm::runtime::compile::c::{CCompileOptions, CpuBackend};
 
 fn main() {
     let n = 128usize;
@@ -28,7 +28,7 @@ fn main() {
     println!("{func}");
 
     let cpu = Cpu::default();
-    let backend = CpuBackend::compile_with(&func, &cpu, &CompileOptions::default()).unwrap();
+    let backend = CpuBackend::compile_with(&func, &cpu, &CCompileOptions::default()).unwrap();
 
     let a_values: Vec<f32> = (0..n * n).map(|index| ((index * 7 + 3) % 23) as f32 / 23.0).collect();
     let b_values: Vec<f32> = (0..n * n).map(|index| ((index * 11 + 5) % 29) as f32 / 29.0).collect();

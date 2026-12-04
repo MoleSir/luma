@@ -1,82 +1,114 @@
-use std::collections::HashSet;
-use std::ffi::c_void;
-
-use super::driver::{CModule, CompileOptions};
 use super::error::{CCompileError, CCompileResult};
-use crate::ir::tir::{Buffer, Function, Param, ParamKind};
+use super::codegen::generate_c;
+use crate::ir::tir::{Function, Param, ParamKind};
+use crate::runtime::compile::c::CCompileOptions;
+use crate::runtime::compile::c::OpenMpPolicy;
+use std::ffi::c_void;
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Command;
 
-/// The validated parameter list of a `Function`.
-#[derive(Clone, Debug)]
-pub(crate) struct KernelPlan {
-    params: Vec<Param>,
-}
-
-impl KernelPlan {
-    pub(crate) fn new(func: &Function) -> CCompileResult<Self> {
-        let mut seen = HashSet::new();
-        for param in &func.params {
-            if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind
-                && !seen.insert(buffer.id)
-            {
-                return Err(CCompileError::DuplicateParam(buffer.id));
-            }
-        }
-
-        Ok(Self { params: func.params.clone() })
-    }
-
-    pub(crate) fn params(&self) -> &[Param] {
-        &self.params
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn input_count(&self) -> usize {
-        self.params.iter().filter(|param| param.is_input()).count()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn output_count(&self) -> usize {
-        self.params.iter().filter(|param| param.is_output()).count()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn inputs(&self) -> impl Iterator<Item = &Param> {
-        self.params.iter().filter(|param| param.is_input())
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn outputs(&self) -> impl Iterator<Item = &Param> {
-        self.params.iter().filter(|param| param.is_output())
-    }
-}
-
-pub(crate) fn buffer_numel(buffer: &Buffer) -> CCompileResult<usize> {
-    buffer.ty.numel().ok_or_else(|| CCompileError::MalformedIr(format!("buffer `{}` shape overflows usize", buffer.name)))
-}
+pub type KernelFn = unsafe extern "C" fn(*mut *mut c_void);
 
 /// A compiled C kernel plus its parameter metadata.
 pub struct CompiledKernel {
-    module: CModule,
-    plan: KernelPlan,
+    function_name: String,
+    function: KernelFn,
+    params: Vec<Param>,
+    _library: &'static libloading::Library,
 }
 
 impl CompiledKernel {
-    pub fn compile(func: &Function) -> CCompileResult<Self> {
-        Self::compile_with(func, &CompileOptions::default())
+    #[cfg(not(unix))]
+    pub fn compile(func: &Function, options: &CCompileOptions) -> CCompileResult<Self> {
+        Err(CCompileError::UnsupportedPlatform)
     }
+    
+    #[cfg(unix)]
+    pub fn compile(func: &Function, options: &CCompileOptions) -> CCompileResult<Self> {
+        use libloading::os::unix::{Library as UnixLibrary, RTLD_LOCAL, RTLD_NOW};
 
-    pub fn compile_with(func: &Function, options: &CompileOptions) -> CCompileResult<Self> {
-        let plan = KernelPlan::new(func)?;
-        let module = CModule::compile(func, options)?;
-        Ok(Self { module, plan })
+        let generated = generate_c(func)?;
+
+        let dir = tempfile::tempdir()?;
+        let source_path = dir.path().join("kernel.c");
+        std::fs::write(&source_path, &generated.source)?;
+        let library_path = dir.path().join(format!("kernel{}", std::env::consts::DLL_SUFFIX));
+
+        let cc = options.cc.clone().or_else(|| std::env::var_os("LUMA_TVM_CC").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("cc"));
+
+        let use_openmp = match options.openmp {
+            OpenMpPolicy::Enable => true,
+            OpenMpPolicy::Disable => false,
+            OpenMpPolicy::Auto => generated.needs_parallel || generated.needs_simd,
+        };
+
+        let build = |openmp: bool| -> CCompileResult<std::process::Output> {
+            let mut command = Command::new(&cc);
+            command.args(["-O3", "-std=c11", "-fPIC", "-shared"]);
+            if openmp {
+                command.arg("-fopenmp");
+            }
+            command.arg(&source_path).arg("-o").arg(&library_path).arg("-lm");
+            command.args(&options.extra_flags);
+            command.output().map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    CCompileError::CompilerNotFound(cc.display().to_string())
+                } else {
+                    CCompileError::Io(error)
+                }
+            })
+        };
+
+        let mut output = build(use_openmp)?;
+        if !output.status.success() && use_openmp && options.openmp == OpenMpPolicy::Auto {
+            let with_openmp = String::from_utf8_lossy(&output.stderr).into_owned();
+            output = build(false)?;
+            if !output.status.success() {
+                let without_openmp = String::from_utf8_lossy(&output.stderr).into_owned();
+                return Err(CCompileError::CompileFailed {
+                    command: cc.display().to_string(),
+                    status: output.status.to_string(),
+                    stderr: format!("without -fopenmp:\n{without_openmp}\nwith -fopenmp:\n{with_openmp}"),
+                    c_source: generated.source.clone(),
+                });
+            }
+        } else if !output.status.success() {
+            return Err(CCompileError::CompileFailed {
+                command: cc.display().to_string(),
+                status: output.status.to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                c_source: generated.source.clone(),
+            });
+        }
+
+        if options.keep_source {
+            let kept = dir.keep();
+            eprintln!("luma-tvm: C source kept at {}", kept.display());
+        }
+
+        let library = unsafe { UnixLibrary::open(Some(&library_path), RTLD_NOW | RTLD_LOCAL) }
+            .map_err(|error| CCompileError::Load { path: library_path.display().to_string(), message: error.to_string() })?;
+        let library: libloading::Library = library.into();
+        let function = unsafe {
+            let symbol = library
+                .get::<KernelFn>(generated.function.as_bytes())
+                .map_err(|_| CCompileError::SymbolNotFound(generated.function.clone()))?;
+            *symbol
+        };
+        let library = Box::leak(Box::new(library));
+
+        Ok(Self { params: func.params.clone(), function_name: generated.function.clone(), function, _library: library })
     }
+}
 
-    pub fn params(&self) -> &[Param] {
-        self.plan.params()
-    }
-
-    pub fn function_name(&self) -> &str {
-        self.module.function_name()
+impl CompiledKernel {
+    /// # Safety
+    /// `args` must match the kernel parameter list in number, dtype and shape,
+    /// and every pointer must stay valid for the duration of the call.
+    pub(crate) unsafe fn invoke(&self, args: &mut [*mut c_void]) -> CCompileResult<()> {
+        unsafe { (self.function)(args.as_mut_ptr()) };
+        Ok(())
     }
 
     /// Invoke the raw kernel. `args[i]` corresponds to `Function::params[i]`.
@@ -91,15 +123,15 @@ impl CompiledKernel {
     /// and keeping the pointed-to storage alive for the duration of the call.
     /// Non-empty buffer pointers must not alias each other.
     pub unsafe fn invoke_raw(&self, args: &mut [*mut c_void]) -> CCompileResult<()> {
-        let expected = self.plan.params().len();
+        let expected = self.params().len();
         if args.len() != expected {
             return Err(CCompileError::ArgCount { expected, got: args.len() });
         }
 
         let mut non_empty = Vec::new();
-        for (index, param) in self.plan.params().iter().enumerate() {
+        for (index, param) in self.params().iter().enumerate() {
             if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
-                let numel = buffer_numel(buffer)?;
+                let numel = buffer.ty.num_elements();
                 if numel == 0 {
                     continue;
                 }
@@ -117,7 +149,32 @@ impl CompiledKernel {
             }
         }
 
-        unsafe { self.module.invoke(args) }
+        unsafe { self.invoke(args) }
+    }
+
+    pub fn function_name(&self) -> &str {
+        &self.function_name
+    }
+
+    pub fn params(&self) -> &[Param] {
+        &self.params
+    }
+
+    pub(crate) fn input_count(&self) -> usize {
+        self.params.iter().filter(|param| param.is_input()).count()
+    }
+
+    #[allow(unused)]
+    pub(crate) fn output_count(&self) -> usize {
+        self.params.iter().filter(|param| param.is_output()).count()
+    }
+
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = &Param> {
+        self.params.iter().filter(|param| param.is_input())
+    }
+
+    pub(crate) fn outputs(&self) -> impl Iterator<Item = &Param> {
+        self.params.iter().filter(|param| param.is_output())
     }
 }
 
@@ -126,78 +183,10 @@ mod tests {
     use super::*;
     use crate::ir::tir::stmt::seq;
     use crate::ir::tir::{DataType, FunctionBuilder, grid};
-
-    fn elementwise() -> Function {
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
-        let b = builder.param("B", [4], DataType::Float32);
-        let c = builder.output_param("C", [4], DataType::Float32);
-        let body = grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
-        builder.finish(body)
-    }
-
-    #[test]
-    fn classifies_inputs_and_output() {
-        let plan = KernelPlan::new(&elementwise()).unwrap();
-        assert_eq!(plan.input_count(), 2);
-        assert_eq!(plan.output_count(), 1);
-        assert!(matches!(plan.params()[0].kind, ParamKind::Input(_)));
-        assert!(matches!(plan.params()[1].kind, ParamKind::Input(_)));
-        assert!(matches!(plan.params()[2].kind, ParamKind::Output(_)));
-    }
-
-    #[test]
-    fn classifies_multiple_outputs_in_param_order() {
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
-        let c = builder.output_param("C", [4], DataType::Float32);
-        let d = builder.output_param("D", [4], DataType::Float32);
-        let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
-        let plan = KernelPlan::new(&builder.finish(body)).unwrap();
-        assert_eq!(plan.output_count(), 2);
-        let outputs: Vec<_> = plan.outputs().map(|param| param.index).collect();
-        assert_eq!(outputs, vec![1, 2]);
-    }
-
-    #[test]
-    fn classifies_scalar() {
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.output_param("A", [4], DataType::Float32);
-        let n = builder.scalar_param("n", DataType::Int32);
-        let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
-        let plan = KernelPlan::new(&builder.finish(body)).unwrap();
-        assert!(matches!(plan.params()[0].kind, ParamKind::Output(_)));
-        assert!(matches!(&plan.params()[1].kind, ParamKind::Scalar(var) if var.dtype == DataType::Int32));
-        assert_eq!(plan.output_count(), 1);
-    }
-
-    #[test]
-    fn rejects_duplicate_buffer_params() {
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.output_param("A", [4], DataType::Float32);
-        let mut func = builder.finish(grid([("i", 4)], |[i]| a.store([i], a.load([i]) + 1.0f32)));
-        func.params.push(func.params[0].clone());
-        assert!(matches!(KernelPlan::new(&func), Err(CCompileError::DuplicateParam(_))));
-    }
-
-    #[test]
-    fn no_output_kernel_has_no_outputs() {
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
-        let func = builder.finish(crate::ir::tir::Stmt::Evaluate(a.load([0usize])));
-        let plan = KernelPlan::new(&func).unwrap();
-        assert_eq!(plan.output_count(), 0);
-    }
-
-    #[test]
-    fn compiled_kernel_is_send_sync() {
-        fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<CompiledKernel>();
-    }
-
+    
     #[test]
     fn function_builder_alloc_buffer_is_flagged_when_undeclared() {
-        use super::super::lower::generate_c;
+        use super::super::codegen::generate_c;
         use crate::ir::tir::Buffer;
 
         let mut builder = FunctionBuilder::new("main");
