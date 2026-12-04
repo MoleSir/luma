@@ -1,6 +1,7 @@
 mod build;
 mod error;
 mod expr;
+mod validate;
 mod visitor;
 
 pub use build::*;

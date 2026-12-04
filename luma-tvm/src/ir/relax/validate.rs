@@ -1,0 +1,161 @@
+use std::collections::{HashMap, HashSet};
+
+use super::{Error, Expr, Function, Result, ValueId, ValueType};
+use crate::ir::TensorType;
+
+/// Validate a Relax function: SSA definitions, references, and local types.
+pub fn validate_function(func: &Function) -> Result<()> {
+    let mut names = HashSet::new();
+    let mut defined = HashMap::with_capacity(func.params.len() + func.bindings.len());
+
+    for param in &func.params {
+        if !names.insert(param.name.clone()) {
+            return Err(Error::DuplicateName(param.name.clone()));
+        }
+        if defined.insert(param.id, param.ty.clone()).is_some() {
+            return Err(Error::DuplicateValue(param.id));
+        }
+    }
+
+    for binding in &func.bindings {
+        if !names.insert(binding.dst.name.clone()) {
+            return Err(Error::DuplicateName(binding.dst.name.clone()));
+        }
+        if defined.contains_key(&binding.dst.id) {
+            return Err(Error::DuplicateValue(binding.dst.id));
+        }
+
+        if let Some(inferred) = check_expr_type(&binding.expr, &defined)?
+            && inferred != binding.dst.ty
+        {
+            return Err(Error::BindingTypeMismatch { name: binding.dst.name.clone(), declared: binding.dst.ty.clone(), inferred });
+        }
+
+        defined.insert(binding.dst.id, binding.dst.ty.clone());
+    }
+
+    let inferred = check_expr_type(&func.ret, &defined)?.ok_or(Error::CannotInferType)?;
+    if inferred != func.ret_ty {
+        return Err(Error::ReturnTypeMismatch { declared: func.ret_ty.clone(), inferred });
+    }
+
+    Ok(())
+}
+
+impl Function {
+    pub fn validate(&self) -> Result<()> {
+        validate_function(self)
+    }
+}
+
+pub(crate) fn call_tir_value_type(out: &[TensorType]) -> ValueType {
+    if out.len() == 1 {
+        ValueType::Tensor(out[0].clone())
+    } else {
+        ValueType::Tuple(out.iter().cloned().map(ValueType::Tensor).collect())
+    }
+}
+
+fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result<Option<ValueType>> {
+    match expr {
+        Expr::Value(id) => {
+            let ty = defined.get(id).cloned().ok_or(Error::UnknownValue(*id))?;
+            Ok(Some(ty))
+        }
+        Expr::CallTir { args, out, .. } => {
+            for arg in args {
+                check_expr_type(arg, defined)?;
+            }
+            if out.is_empty() {
+                return Err(Error::EmptyCallTirOutput);
+            }
+            Ok(Some(call_tir_value_type(out)))
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                check_expr_type(arg, defined)?;
+            }
+            Ok(None)
+        }
+        Expr::Tuple(values) => {
+            let mut types = Vec::with_capacity(values.len());
+            let mut known = true;
+            for value in values {
+                match check_expr_type(value, defined)? {
+                    Some(ty) => types.push(ty),
+                    None => known = false,
+                }
+            }
+            Ok(known.then_some(ValueType::Tuple(types)))
+        }
+        Expr::TupleGetItem { tuple, index } => match check_expr_type(tuple, defined)? {
+            Some(ValueType::Tuple(elements)) => {
+                let ty = elements.get(*index).cloned().ok_or(Error::TupleIndexOutOfRange { index: *index, len: elements.len() })?;
+                Ok(Some(ty))
+            }
+            Some(other) => Err(Error::NotATuple(other)),
+            None => Ok(None),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::relax::{Binding, Value, ValueId};
+    use crate::ir::{DataType, FuncId, TensorType};
+
+    fn tensor() -> ValueType {
+        ValueType::Tensor(TensorType::new([4], DataType::Float32))
+    }
+
+    fn valid_function() -> Function {
+        let x = Value::new("x", tensor());
+        let y = Value::new("y", tensor());
+        let z = Value::new("z", tensor());
+        let mut func = Function::new("main", vec![x.clone(), y.clone()], tensor());
+        func.bindings.push(Binding {
+            dst: z.clone(),
+            expr: Expr::CallTir {
+                callee: FuncId::new(),
+                args: vec![Expr::Value(x.id), Expr::Value(y.id)],
+                out: vec![TensorType::new([4], DataType::Float32)],
+            },
+        });
+        func.ret = Expr::Value(z.id);
+        func
+    }
+
+    #[test]
+    fn accepts_valid_function() {
+        valid_function().validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_value() {
+        let x = Value::new("x", tensor());
+        let mut func = Function::new("main", vec![x], tensor());
+        func.ret = Expr::Value(ValueId::new());
+        assert!(matches!(func.validate(), Err(Error::UnknownValue(_))));
+    }
+
+    #[test]
+    fn rejects_duplicate_names() {
+        let x = Value::new("x", tensor());
+        let y = Value::new("x", tensor());
+        let func = Function::new("main", vec![x, y], tensor());
+        assert!(matches!(func.validate(), Err(Error::DuplicateName(_))));
+    }
+
+    #[test]
+    fn rejects_return_type_mismatch() {
+        let x = Value::new("x", tensor());
+        let mut func = Function::new("main", vec![x.clone()], value_type_i32());
+        func.ret = Expr::Value(x.id);
+        assert!(matches!(func.validate(), Err(Error::ReturnTypeMismatch { .. })));
+    }
+
+    fn value_type_i32() -> ValueType {
+        ValueType::Scalar(DataType::Int32)
+    }
+}

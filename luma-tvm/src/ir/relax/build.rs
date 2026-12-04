@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use super::validate::call_tir_value_type;
 use super::{Binding, Error, Expr, Function, Result, Value, ValueId, ValueType};
 use crate::ir::{AttrValue, FuncId, TensorType};
 
@@ -117,98 +118,16 @@ impl FuncBuilder {
     /// Finish the function and validate SSA references and types.
     pub fn build(self) -> Result<Function> {
         let ret = self.ret.ok_or(Error::MissingReturn)?;
-        let mut names = HashSet::new();
-        let mut defined = HashMap::with_capacity(self.params.len() + self.bindings.len());
-
-        for param in &self.params {
-            if !names.insert(param.name.clone()) {
-                return Err(Error::DuplicateName(param.name.clone()));
-            }
-            if defined.insert(param.id, param.ty.clone()).is_some() {
-                return Err(Error::DuplicateValue(param.id));
-            }
-        }
-
-        for binding in &self.bindings {
-            if !names.insert(binding.dst.name.clone()) {
-                return Err(Error::DuplicateName(binding.dst.name.clone()));
-            }
-            if defined.contains_key(&binding.dst.id) {
-                return Err(Error::DuplicateValue(binding.dst.id));
-            }
-
-            if let Some(inferred) = check_expr_type(&binding.expr, &defined)?
-                && inferred != binding.dst.ty
-            {
-                return Err(Error::BindingTypeMismatch { name: binding.dst.name.clone(), declared: binding.dst.ty.clone(), inferred });
-            }
-
-            defined.insert(binding.dst.id, binding.dst.ty.clone());
-        }
-
-        let inferred = check_expr_type(&ret, &defined)?.ok_or(Error::CannotInferType)?;
-        if inferred != self.ret_ty {
-            return Err(Error::ReturnTypeMismatch { declared: self.ret_ty, inferred });
-        }
-
-        Ok(Function { name: self.name, params: self.params, bindings: self.bindings, ret, ret_ty: self.ret_ty, attrs: self.attrs })
+        let function =
+            Function { name: self.name, params: self.params, bindings: self.bindings, ret, ret_ty: self.ret_ty, attrs: self.attrs };
+        function.validate()?;
+        Ok(function)
     }
 
     fn push_binding(&mut self, dst: Value, expr: Expr) -> Value {
         self.defined.insert(dst.id, dst.ty.clone());
         self.bindings.push(Binding { dst: dst.clone(), expr });
         dst
-    }
-}
-
-fn call_tir_value_type(out: &[TensorType]) -> ValueType {
-    if out.len() == 1 {
-        ValueType::Tensor(out[0].clone())
-    } else {
-        ValueType::Tuple(out.iter().cloned().map(ValueType::Tensor).collect())
-    }
-}
-
-fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result<Option<ValueType>> {
-    match expr {
-        Expr::Value(id) => {
-            let ty = defined.get(id).cloned().ok_or(Error::UnknownValue(*id))?;
-            Ok(Some(ty))
-        }
-        Expr::CallTir { args, out, .. } => {
-            for arg in args {
-                check_expr_type(arg, defined)?;
-            }
-            if out.is_empty() {
-                return Err(Error::EmptyCallTirOutput);
-            }
-            Ok(Some(call_tir_value_type(out)))
-        }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                check_expr_type(arg, defined)?;
-            }
-            Ok(None)
-        }
-        Expr::Tuple(values) => {
-            let mut types = Vec::with_capacity(values.len());
-            let mut known = true;
-            for value in values {
-                match check_expr_type(value, defined)? {
-                    Some(ty) => types.push(ty),
-                    None => known = false,
-                }
-            }
-            Ok(known.then_some(ValueType::Tuple(types)))
-        }
-        Expr::TupleGetItem { tuple, index } => match check_expr_type(tuple, defined)? {
-            Some(ValueType::Tuple(elements)) => {
-                let ty = elements.get(*index).cloned().ok_or(Error::TupleIndexOutOfRange { index: *index, len: elements.len() })?;
-                Ok(Some(ty))
-            }
-            Some(other) => Err(Error::NotATuple(other)),
-            None => Ok(None),
-        },
     }
 }
 

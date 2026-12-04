@@ -1,4 +1,5 @@
 mod error;
+mod validate;
 pub use crate::ir::FuncId;
 use crate::ir::{relax, tir};
 pub use error::{ModuleError, ModuleResult};
