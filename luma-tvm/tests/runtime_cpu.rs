@@ -1,3 +1,5 @@
+mod common;
+
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use luma_tvm::ir::te;
@@ -6,23 +8,6 @@ use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, Stmt};
 use luma_tvm::runtime::compile::CompileBackend;
 use luma_tvm::runtime::compile::c::generate_c;
 use luma_tvm::runtime::compile::c::{CCompileError, CCompileOptions, CpuBackend, OpenMpPolicy};
-
-fn cc_available() -> bool {
-    let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
-    std::process::Command::new(cc).arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
-}
-
-macro_rules! require_cc {
-    () => {
-        if !cc_available() {
-            if std::env::var_os("LUMA_TVM_REQUIRE_CC").is_some() {
-                panic!("LUMA_TVM_REQUIRE_CC is set but no C compiler is available");
-            }
-            eprintln!("skipping: no C compiler available");
-            return;
-        }
-    };
-}
 
 fn f32_tensor(values: Vec<f32>, shape: Vec<usize>, cpu: &Cpu) -> Tensor<Cpu, Float> {
     Tensor::<Cpu, Float>::from_vec_f32(values, Shape::new(shape), cpu).unwrap()
@@ -267,7 +252,10 @@ fn rejects_scalar_params_and_missing_outputs() {
     let n = builder.scalar_param("n", DataType::Int32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.finish(body);
-    assert!(matches!(CpuBackend::compile(&func, &cpu, &Default::default()), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
+    assert!(matches!(
+        CpuBackend::compile(&func, &cpu, &Default::default()),
+        Err(CCompileError::ScalarParamUnsupported { index: 1, .. })
+    ));
 
     let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);

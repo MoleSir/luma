@@ -1,11 +1,11 @@
+mod codegen;
 mod error;
 mod kernel;
-mod codegen;
-pub use error::{CCompileError, CCompileResult};
-pub use kernel::CompiledKernel;
-pub use codegen::{GenerateC, generate_c};
 use super::CompileBackend;
 use crate::ir::tir::{DataType, Function, Param, ParamKind};
+pub use codegen::{GenerateC, generate_c};
+pub use error::{CCompileError, CCompileResult};
+pub use kernel::CompiledKernel;
 use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use std::ffi::c_void;
@@ -43,6 +43,20 @@ pub struct CCompileOptions {
 
 impl CpuBackend {
     pub fn compile_with(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
+        for param in &func.params {
+            match &param.kind {
+                ParamKind::Scalar(var) => {
+                    return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.dtype });
+                }
+                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
+                    data_to_dtype(buffer.ty.dtype)?;
+                }
+            }
+        }
+        if !func.params.iter().any(|param| param.is_output()) {
+            return Err(CCompileError::NoOutputs);
+        }
+
         let kernel = CompiledKernel::compile(func, options)?;
         Ok(Self { device: device.clone(), kernel })
     }

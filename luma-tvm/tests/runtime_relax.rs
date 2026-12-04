@@ -1,3 +1,5 @@
+mod common;
+
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::TensorType;
@@ -8,23 +10,6 @@ use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, grid};
 use luma_tvm::module::Module;
 use luma_tvm::runtime::compile::ModuleExecutor;
 use luma_tvm::runtime::compile::c::CpuBackend;
-
-fn cc_available() -> bool {
-    let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
-    std::process::Command::new(cc).arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
-}
-
-macro_rules! require_cc {
-    () => {
-        if !cc_available() {
-            if std::env::var_os("LUMA_TVM_REQUIRE_CC").is_some() {
-                panic!("LUMA_TVM_REQUIRE_CC is set but no C compiler is available");
-            }
-            eprintln!("skipping: no C compiler available");
-            return;
-        }
-    };
-}
 
 fn f32_tensor(values: Vec<f32>, shape: Vec<usize>, cpu: &Cpu) -> DynTensor<Cpu> {
     DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(values, Shape::new(shape), cpu).unwrap())

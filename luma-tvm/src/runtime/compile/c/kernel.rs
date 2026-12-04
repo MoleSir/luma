@@ -1,5 +1,5 @@
-use super::error::{CCompileError, CCompileResult};
 use super::codegen::generate_c;
+use super::error::{CCompileError, CCompileResult};
 use crate::ir::tir::{Function, Param, ParamKind};
 use crate::runtime::compile::c::CCompileOptions;
 use crate::runtime::compile::c::OpenMpPolicy;
@@ -23,7 +23,7 @@ impl CompiledKernel {
     pub fn compile(func: &Function, options: &CCompileOptions) -> CCompileResult<Self> {
         Err(CCompileError::UnsupportedPlatform)
     }
-    
+
     #[cfg(unix)]
     pub fn compile(func: &Function, options: &CCompileOptions) -> CCompileResult<Self> {
         use libloading::os::unix::{Library as UnixLibrary, RTLD_LOCAL, RTLD_NOW};
@@ -183,7 +183,7 @@ mod tests {
     use super::*;
     use crate::ir::tir::stmt::seq;
     use crate::ir::tir::{DataType, FunctionBuilder, grid};
-    
+
     #[test]
     fn function_builder_alloc_buffer_is_flagged_when_undeclared() {
         use super::super::codegen::generate_c;

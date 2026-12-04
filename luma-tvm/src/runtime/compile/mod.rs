@@ -1,7 +1,11 @@
 pub mod c;
 pub mod rust;
 use crate::{
-    ir::{DataType, FuncId, relax::{self, ValueId, ValueType}, tir::Function},
+    ir::{
+        DataType, FuncId,
+        relax::{self, ValueId, ValueType},
+        tir::Function,
+    },
     module::{FuncBody, Module, ModuleError},
 };
 use luma_tensor::{DType, Device, DynTensor};
