@@ -168,8 +168,8 @@ fn multiple_outputs_follow_param_order() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
-    let c = builder.param("C", [4], DataType::Float32);
-    let d = builder.param("D", [4], DataType::Float32);
+    let c = builder.output_param("C", [4], DataType::Float32);
+    let d = builder.output_param("D", [4], DataType::Float32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
     let kernel = CompiledKernel::compile(&builder.finish(body)).unwrap();
 
@@ -186,7 +186,7 @@ fn multiple_outputs_follow_param_order() {
 fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DataType::Float32);
+    let a = builder.output_param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let kernel = CompiledKernel::compile(&builder.finish(body)).unwrap();

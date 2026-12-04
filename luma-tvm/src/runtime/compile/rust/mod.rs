@@ -1,11 +1,11 @@
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
 use crate::ir::tir::{
     AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, Function, IntDType, IterType,
-    Param, Stmt, UnaryOp, VarId,
+    ParamKind, Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -85,7 +85,6 @@ pub struct Printer<'a> {
     vars: HashMap<VarId, VarInfo>,
     buffers: HashMap<BufferId, BufferInfo>,
     active_buffers: Vec<BufferId>,
-    written: HashSet<BufferId>,
 }
 
 impl<'a> Printer<'a> {
@@ -99,7 +98,6 @@ impl<'a> Printer<'a> {
             vars: HashMap::new(),
             buffers: HashMap::new(),
             active_buffers: Vec::new(),
-            written: func.body.written_buffers(),
         }
     }
 
@@ -121,7 +119,7 @@ impl<'a> Printer<'a> {
 
         let mut buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
         for param in &self.func.params {
-            if let Param::Buffer(buffer) = param {
+            if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
                 buffers.push((buffer.id, buffer.clone()));
             }
         }
@@ -134,14 +132,14 @@ impl<'a> Printer<'a> {
         let params = self.func.params.clone();
         let mut signature = Vec::new();
         for param in params.iter() {
-            match param {
-                Param::Buffer(buffer) => {
+            match &param.kind {
+                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
                     let info = self.buffers.get(&buffer.id).cloned().ok_or(RustError::UnknownBuffer(buffer.id))?;
                     let elem = rust_elem_type(info.dtype)?;
-                    let ty = if self.written.contains(&buffer.id) { format!("&mut [{}]", elem) } else { format!("&[{}]", elem) };
+                    let ty = if param.is_output() { format!("&mut [{}]", elem) } else { format!("&[{}]", elem) };
                     signature.push(format!("{}: {}", info.name, ty));
                 }
-                Param::Var(var) => {
+                ParamKind::Scalar(var) => {
                     let ty = rust_scalar_type(var.dtype)?;
                     let name = rust_var_name(var.id);
                     signature.push(format!("{}: {}", name, ty));
@@ -497,7 +495,7 @@ mod tests {
         let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param("A", [4, 4], DataType::Float32);
         let b = func_builder.param("B", [4, 4], DataType::Float32);
-        let c = func_builder.param("C", [4, 4], DataType::Float32);
+        let c = func_builder.output_param("C", [4, 4], DataType::Float32);
 
         let body = grid([("i", 4), ("j", 4), ("k", 4)], |[i, j, k]| {
             let mut builder = BlockBuilder::new();

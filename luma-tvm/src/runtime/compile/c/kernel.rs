@@ -3,92 +3,50 @@ use std::ffi::c_void;
 
 use super::driver::{CModule, CompileOptions};
 use super::error::{CCompileError, CCompileResult};
-use crate::ir::tir::{Buffer, DataType, Function, Param};
+use crate::ir::tir::{Buffer, Function, Param, ParamKind};
 
-/// Metadata for one entry of `Function::params`.
-#[derive(Clone, Debug)]
-pub struct ParamInfo {
-    pub index: usize,
-    pub name: String,
-    pub kind: ParamKind,
-}
-
-/// How a `Function` parameter is exposed to the runtime.
-#[derive(Clone, Debug)]
-pub enum ParamKind {
-    /// A buffer parameter that is only read by the kernel.
-    Input { buffer: Buffer },
-    /// A buffer parameter written by the kernel; the caller allocates it.
-    Output { buffer: Buffer },
-    /// A non-buffer parameter (supported by `invoke_raw`, rejected by `CpuBackend`).
-    Scalar { dtype: DataType },
-}
-
-impl ParamInfo {
-    pub fn buffer(&self) -> Option<&Buffer> {
-        match &self.kind {
-            ParamKind::Input { buffer } | ParamKind::Output { buffer } => Some(buffer),
-            ParamKind::Scalar { .. } => None,
-        }
-    }
-}
-
-/// The classified parameter list of a `Function`, derived without compiling C.
+/// The validated parameter list of a `Function`.
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPlan {
-    params: Vec<ParamInfo>,
+    params: Vec<Param>,
 }
 
 impl KernelPlan {
     pub(crate) fn new(func: &Function) -> CCompileResult<Self> {
-        let written = func.body.written_buffers();
         let mut seen = HashSet::new();
-        let mut params = Vec::with_capacity(func.params.len());
-
-        for (index, param) in func.params.iter().enumerate() {
-            match param {
-                Param::Buffer(buffer) => {
-                    if !seen.insert(buffer.id) {
-                        return Err(CCompileError::DuplicateParam(buffer.id));
-                    }
-                    let kind = if written.contains(&buffer.id) {
-                        ParamKind::Output { buffer: buffer.clone() }
-                    } else {
-                        ParamKind::Input { buffer: buffer.clone() }
-                    };
-                    params.push(ParamInfo { index, name: buffer.name.clone(), kind });
-                }
-                Param::Var(var) => {
-                    params.push(ParamInfo { index, name: var.name.clone(), kind: ParamKind::Scalar { dtype: var.dtype } });
-                }
+        for param in &func.params {
+            if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind
+                && !seen.insert(buffer.id)
+            {
+                return Err(CCompileError::DuplicateParam(buffer.id));
             }
         }
 
-        Ok(Self { params })
+        Ok(Self { params: func.params.clone() })
     }
 
-    pub(crate) fn params(&self) -> &[ParamInfo] {
+    pub(crate) fn params(&self) -> &[Param] {
         &self.params
     }
 
     #[allow(dead_code)]
     pub(crate) fn input_count(&self) -> usize {
-        self.params.iter().filter(|param| matches!(param.kind, ParamKind::Input { .. })).count()
+        self.params.iter().filter(|param| param.is_input()).count()
     }
 
     #[allow(dead_code)]
     pub(crate) fn output_count(&self) -> usize {
-        self.params.iter().filter(|param| matches!(param.kind, ParamKind::Output { .. })).count()
+        self.params.iter().filter(|param| param.is_output()).count()
     }
 
     #[allow(dead_code)]
-    pub(crate) fn inputs(&self) -> impl Iterator<Item = &ParamInfo> {
-        self.params.iter().filter(|param| matches!(param.kind, ParamKind::Input { .. }))
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = &Param> {
+        self.params.iter().filter(|param| param.is_input())
     }
 
     #[allow(dead_code)]
-    pub(crate) fn outputs(&self) -> impl Iterator<Item = &ParamInfo> {
-        self.params.iter().filter(|param| matches!(param.kind, ParamKind::Output { .. }))
+    pub(crate) fn outputs(&self) -> impl Iterator<Item = &Param> {
+        self.params.iter().filter(|param| param.is_output())
     }
 }
 
@@ -113,7 +71,7 @@ impl CompiledKernel {
         Ok(Self { module, plan })
     }
 
-    pub fn params(&self) -> &[ParamInfo] {
+    pub fn params(&self) -> &[Param] {
         self.plan.params()
     }
 
@@ -140,7 +98,7 @@ impl CompiledKernel {
 
         let mut non_empty = Vec::new();
         for (index, param) in self.plan.params().iter().enumerate() {
-            if let ParamKind::Input { buffer } | ParamKind::Output { buffer } = &param.kind {
+            if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
                 let numel = buffer_numel(buffer)?;
                 if numel == 0 {
                     continue;
@@ -167,13 +125,13 @@ impl CompiledKernel {
 mod tests {
     use super::*;
     use crate::ir::tir::stmt::seq;
-    use crate::ir::tir::{FunctionBuilder, grid};
+    use crate::ir::tir::{DataType, FunctionBuilder, grid};
 
     fn elementwise() -> Function {
         let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
         let b = builder.param("B", [4], DataType::Float32);
-        let c = builder.param("C", [4], DataType::Float32);
+        let c = builder.output_param("C", [4], DataType::Float32);
         let body = grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
         builder.finish(body)
     }
@@ -183,17 +141,17 @@ mod tests {
         let plan = KernelPlan::new(&elementwise()).unwrap();
         assert_eq!(plan.input_count(), 2);
         assert_eq!(plan.output_count(), 1);
-        assert!(matches!(plan.params()[0].kind, ParamKind::Input { .. }));
-        assert!(matches!(plan.params()[1].kind, ParamKind::Input { .. }));
-        assert!(matches!(plan.params()[2].kind, ParamKind::Output { .. }));
+        assert!(matches!(plan.params()[0].kind, ParamKind::Input(_)));
+        assert!(matches!(plan.params()[1].kind, ParamKind::Input(_)));
+        assert!(matches!(plan.params()[2].kind, ParamKind::Output(_)));
     }
 
     #[test]
     fn classifies_multiple_outputs_in_param_order() {
         let mut builder = FunctionBuilder::new("main");
         let a = builder.param("A", [4], DataType::Float32);
-        let c = builder.param("C", [4], DataType::Float32);
-        let d = builder.param("D", [4], DataType::Float32);
+        let c = builder.output_param("C", [4], DataType::Float32);
+        let d = builder.output_param("D", [4], DataType::Float32);
         let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
         let plan = KernelPlan::new(&builder.finish(body)).unwrap();
         assert_eq!(plan.output_count(), 2);
@@ -204,19 +162,19 @@ mod tests {
     #[test]
     fn classifies_scalar() {
         let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
+        let a = builder.output_param("A", [4], DataType::Float32);
         let n = builder.scalar_param("n", DataType::Int32);
         let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
         let plan = KernelPlan::new(&builder.finish(body)).unwrap();
-        assert!(matches!(plan.params()[0].kind, ParamKind::Output { .. }));
-        assert!(matches!(plan.params()[1].kind, ParamKind::Scalar { dtype: DataType::Int32 }));
+        assert!(matches!(plan.params()[0].kind, ParamKind::Output(_)));
+        assert!(matches!(&plan.params()[1].kind, ParamKind::Scalar(var) if var.dtype == DataType::Int32));
         assert_eq!(plan.output_count(), 1);
     }
 
     #[test]
     fn rejects_duplicate_buffer_params() {
         let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
+        let a = builder.output_param("A", [4], DataType::Float32);
         let mut func = builder.finish(grid([("i", 4)], |[i]| a.store([i], a.load([i]) + 1.0f32)));
         func.params.push(func.params[0].clone());
         assert!(matches!(KernelPlan::new(&func), Err(CCompileError::DuplicateParam(_))));
@@ -243,7 +201,7 @@ mod tests {
         use crate::ir::tir::Buffer;
 
         let mut builder = FunctionBuilder::new("main");
-        let a = builder.param("A", [4], DataType::Float32);
+        let a = builder.output_param("A", [4], DataType::Float32);
         let ghost = Buffer::new("ghost", [4], DataType::Float32);
         let body = grid([("i", 4)], |[i]| {
             let first = a.store([i], 1.0f32);

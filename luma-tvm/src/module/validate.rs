@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use super::{FuncBody, FuncId, Module, ModuleError, ModuleResult};
 use crate::ir::TensorType;
 use crate::ir::relax::{Expr, Function, ValueId, ValueType};
-use crate::ir::tir::Param;
+use crate::ir::tir::ParamKind;
 
 impl Module {
     /// Validate function references, call signatures, entry, and the Relax call graph.
@@ -84,9 +84,12 @@ fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<ValueId, ValueTyp
             }
 
             for (index, (arg, param)) in args.iter().zip(&func.params[..args.len()]).enumerate() {
-                let expected = match param {
-                    Param::Buffer(buffer) => ValueType::Tensor(buffer.ty.clone()),
-                    Param::Var(_) => {
+                let expected = match &param.kind {
+                    ParamKind::Input(buffer) => ValueType::Tensor(buffer.ty.clone()),
+                    ParamKind::Output(_) => {
+                        return Err(ModuleError::WrongParamRole { func: *callee, index, expected: "input" });
+                    }
+                    ParamKind::Scalar(_) => {
                         return Err(ModuleError::Unsupported("scalar TIR parameters in call_tir".to_string()));
                     }
                 };
@@ -100,16 +103,20 @@ fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<ValueId, ValueTyp
                 }
             }
 
-            for (index, (out_ty, param)) in out.iter().zip(&func.params[args.len()..]).enumerate() {
-                let buffer = match param {
-                    Param::Buffer(buffer) => buffer,
-                    Param::Var(_) => {
+            for (offset, (out_ty, param)) in out.iter().zip(&func.params[args.len()..]).enumerate() {
+                let index = args.len() + offset;
+                let buffer = match &param.kind {
+                    ParamKind::Output(buffer) => buffer,
+                    ParamKind::Input(_) => {
+                        return Err(ModuleError::WrongParamRole { func: *callee, index, expected: "output" });
+                    }
+                    ParamKind::Scalar(_) => {
                         return Err(ModuleError::Unsupported("scalar TIR outputs in call_tir".to_string()));
                     }
                 };
                 if out_ty != &buffer.ty {
                     return Err(ModuleError::TypeMismatch {
-                        context: format!("output {index} of call_tir `{}`", target.name),
+                        context: format!("output {offset} of call_tir `{}`", target.name),
                         expected: ValueType::Tensor(buffer.ty.clone()),
                         got: ValueType::Tensor(out_ty.clone()),
                     });
@@ -215,7 +222,7 @@ mod tests {
         let mut builder = FunctionBuilder::new("add");
         let a = builder.param("A", [4], DataType::Float32);
         let b = builder.param("B", [4], DataType::Float32);
-        let c = builder.param("C", [4], DataType::Float32);
+        let c = builder.output_param("C", [4], DataType::Float32);
         let body = grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
         builder.finish(body)
     }

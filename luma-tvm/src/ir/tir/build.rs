@@ -1,5 +1,6 @@
 use crate::ir::tir::{
-    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, Result, Stmt, Var,
+    AttrValue, Block, BlockStmt, Buffer, BufferId, DataType, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, ParamKind, Result,
+    Stmt, Var,
 };
 use std::collections::HashMap;
 
@@ -125,10 +126,20 @@ impl FunctionBuilder {
         &self.name
     }
 
-    /// Declare a tensor parameter and return its buffer handle.
+    /// Declare an input tensor parameter and return its buffer handle.
     pub fn param(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DataType) -> Buffer {
         let buffer = Buffer::new(name, shape, dtype);
-        self.params.push(Param::Buffer(buffer.clone()));
+        let index = self.params.len();
+        self.params.push(Param::new(index, ParamKind::Input(buffer.clone())));
+        self.buffers.insert(buffer.id, buffer.clone());
+        buffer
+    }
+
+    /// Declare an output tensor parameter and return its buffer handle.
+    pub fn output_param(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DataType) -> Buffer {
+        let buffer = Buffer::new(name, shape, dtype);
+        let index = self.params.len();
+        self.params.push(Param::new(index, ParamKind::Output(buffer.clone())));
         self.buffers.insert(buffer.id, buffer.clone());
         buffer
     }
@@ -136,7 +147,8 @@ impl FunctionBuilder {
     /// Declare a scalar parameter.
     pub fn scalar_param(&mut self, name: impl Into<String>, dtype: DataType) -> Var {
         let var = Var::new(name, dtype);
-        self.params.push(Param::Var(var.clone()));
+        let index = self.params.len();
+        self.params.push(Param::new(index, ParamKind::Scalar(var.clone())));
         var
     }
 
@@ -209,7 +221,7 @@ mod tests {
         let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param("A", [128, 128], DataType::Float32);
         let b = func_builder.param("B", [128, 128], DataType::Float32);
-        let c = func_builder.param("C", [128, 128], DataType::Float32);
+        let c = func_builder.output_param("C", [128, 128], DataType::Float32);
 
         let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
             let mut builder = BlockBuilder::new();
@@ -233,16 +245,18 @@ mod tests {
     }
 
     #[test]
-    fn params_distinguish_vars_and_buffers() {
+    fn params_distinguish_roles() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [4], DataType::Float32);
+        let b = func_builder.param("B", [4], DataType::Float32);
         let n = func_builder.scalar_param("n", DataType::Int32);
-        let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
+        let a = func_builder.output_param("A", [4], DataType::Float32);
+        let body = grid([("i", 4)], |[i]| a.store([i], b.load([i]) + n.expr()));
         let func = func_builder.finish(body);
 
-        assert!(matches!(func.params[0], Param::Buffer(_)));
-        assert!(matches!(func.params[1], Param::Var(_)));
-        assert_eq!(func.params[0].buffer().unwrap().ty.shape, vec![4]);
+        assert!(matches!(func.params[0].kind, ParamKind::Input(_)));
+        assert!(matches!(func.params[1].kind, ParamKind::Scalar(_)));
+        assert!(matches!(func.params[2].kind, ParamKind::Output(_)));
+        assert_eq!(func.params[2].buffer().unwrap().ty.shape, vec![4]);
         assert_eq!(func.params[1].var().unwrap().dtype, DataType::Int32);
     }
 }

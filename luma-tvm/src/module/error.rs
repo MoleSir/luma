@@ -28,6 +28,9 @@ pub enum ModuleError {
     #[error("function {func} parameter count mismatch: expected {expected}, got {got}")]
     ParamCountMismatch { func: FuncId, expected: usize, got: usize },
 
+    #[error("parameter {index} of function {func} has the wrong role: expected {expected}")]
+    WrongParamRole { func: FuncId, index: usize, expected: &'static str },
+
     #[error("function {func} output count mismatch: expected {expected}, got {got}")]
     OutputCountMismatch { func: FuncId, expected: usize, got: usize },
 

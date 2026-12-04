@@ -5,12 +5,12 @@ mod lower;
 
 pub use driver::{CompileOptions, OpenMpPolicy};
 pub use error::{CCompileError, CCompileResult};
-pub use kernel::{CompiledKernel, ParamInfo, ParamKind};
+pub use kernel::CompiledKernel;
 use kernel::{KernelPlan, buffer_numel};
 pub use lower::{GenerateC, generate_c};
 
 use super::CompileBackend;
-use crate::ir::tir::{DataType, Function};
+use crate::ir::tir::{DataType, Function, Param, ParamKind};
 use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use std::ffi::c_void;
@@ -29,10 +29,10 @@ impl CpuBackend {
 
         for param in plan.params() {
             match &param.kind {
-                ParamKind::Scalar { dtype } => {
-                    return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: *dtype });
+                ParamKind::Scalar(var) => {
+                    return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.dtype });
                 }
-                ParamKind::Input { buffer } | ParamKind::Output { buffer } => {
+                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
                     data_to_dtype(buffer.ty.dtype)?;
                 }
             }
@@ -58,7 +58,7 @@ impl CpuBackend {
             return Err(CCompileError::InputCount { expected: self.plan.input_count(), got: inputs.len() });
         }
 
-        let input_params: Vec<&ParamInfo> = self.plan.inputs().collect();
+        let input_params: Vec<&Param> = self.plan.inputs().collect();
         for (index, (input, param)) in inputs.iter().zip(&input_params).enumerate() {
             let buffer = param.buffer().expect("input plan entries always carry a buffer");
             let expected = data_to_dtype(buffer.ty.dtype)?;
@@ -110,7 +110,7 @@ impl CpuBackend {
             }
         }
 
-        let output_params: Vec<&ParamInfo> = self.plan.outputs().collect();
+        let output_params: Vec<&Param> = self.plan.outputs().collect();
         let mut outputs: Vec<OutputBuffer> = Vec::with_capacity(output_params.len());
         for param in &output_params {
             let buffer = param.buffer().expect("output plan entries always carry a buffer");
@@ -128,15 +128,15 @@ impl CpuBackend {
         let mut output_index = 0;
         for param in self.plan.params() {
             match &param.kind {
-                ParamKind::Input { .. } => {
+                ParamKind::Input(_) => {
                     args.push(prepared[input_index].pointer());
                     input_index += 1;
                 }
-                ParamKind::Output { .. } => {
+                ParamKind::Output(_) => {
                     args.push(outputs[output_index].pointer());
                     output_index += 1;
                 }
-                ParamKind::Scalar { .. } => {
+                ParamKind::Scalar(_) => {
                     return Err(CCompileError::MalformedIr("scalar parameter reached execute()".to_string()));
                 }
             }

@@ -72,11 +72,12 @@ impl<'a> Lowering<'a> {
         for tensor in &self.order {
             let dtype = tensor.dtype()?;
             // 根据 tensor 的类型获取 buffer 对象
-            let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) || tensor.id() == self.output.id() {
-                // 如果 tensor 是 placehold 或者 tensor 是 output，直接创建 param，他们不是由 func 内部计算得到的
+            let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) {
                 func_builder.param(tensor.name(), tensor.shape().to_vec(), dtype)
+            } else if tensor.id() == self.output.id() {
+                func_builder.output_param(tensor.name(), tensor.shape().to_vec(), dtype)
             } else {
-                // 反之，如果 tensor 是 compute，并且还不是最后的输出，说明需要在当前的 func 中临时申请一个！
+                // 中间 compute 在当前函数中临时申请 buffer。
                 let buffer = func_builder.alloc_buffer(tensor.name(), tensor.shape().to_vec(), dtype);
                 self.alloc_buffers.push(buffer.clone());
                 buffer

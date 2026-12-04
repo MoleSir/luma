@@ -180,30 +180,69 @@ pub struct Block {
     pub alloc_buffers: Vec<Buffer>,
 }
 
-/// A TIR-level function parameter.
-///
-/// This is the only place where scalar variables and tensor buffers are
-/// unified: the function body still distinguishes `Var` (scalar) from
-/// `Buffer` (tensor storage).
+/// The role and payload of a TIR function parameter.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Param {
-    Var(Var),
-    Buffer(Buffer),
+pub enum ParamKind {
+    Input(Buffer),
+    Output(Buffer),
+    Scalar(Var),
 }
 
-impl Param {
+impl ParamKind {
     pub fn var(&self) -> Option<&Var> {
         match self {
-            Param::Var(var) => Some(var),
-            Param::Buffer(_) => None,
+            ParamKind::Scalar(var) => Some(var),
+            ParamKind::Input(_) | ParamKind::Output(_) => None,
         }
     }
 
     pub fn buffer(&self) -> Option<&Buffer> {
         match self {
-            Param::Buffer(buffer) => Some(buffer),
-            Param::Var(_) => None,
+            ParamKind::Input(buffer) | ParamKind::Output(buffer) => Some(buffer),
+            ParamKind::Scalar(_) => None,
         }
+    }
+
+    pub fn is_input(&self) -> bool {
+        matches!(self, ParamKind::Input(_))
+    }
+
+    pub fn is_output(&self) -> bool {
+        matches!(self, ParamKind::Output(_))
+    }
+}
+
+/// A TIR-level function parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub index: usize,
+    pub name: String,
+    pub kind: ParamKind,
+}
+
+impl Param {
+    pub fn new(index: usize, kind: ParamKind) -> Self {
+        let name = match &kind {
+            ParamKind::Input(buffer) | ParamKind::Output(buffer) => buffer.name.clone(),
+            ParamKind::Scalar(var) => var.name.clone(),
+        };
+        Self { index, name, kind }
+    }
+
+    pub fn var(&self) -> Option<&Var> {
+        self.kind.var()
+    }
+
+    pub fn buffer(&self) -> Option<&Buffer> {
+        self.kind.buffer()
+    }
+
+    pub fn is_input(&self) -> bool {
+        self.kind.is_input()
+    }
+
+    pub fn is_output(&self) -> bool {
+        self.kind.is_output()
     }
 }
 

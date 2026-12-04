@@ -96,8 +96,8 @@ fn executes_tir_entry() {
 fn two_output_tir() -> Function {
     let mut builder = FunctionBuilder::new("two");
     let a = builder.param("A", [4], DataType::Float32);
-    let c = builder.param("C", [4], DataType::Float32);
-    let d = builder.param("D", [4], DataType::Float32);
+    let c = builder.output_param("C", [4], DataType::Float32);
+    let d = builder.output_param("D", [4], DataType::Float32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
     builder.finish(body)
 }

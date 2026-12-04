@@ -263,7 +263,7 @@ fn rejects_scalar_params_and_missing_outputs() {
     let cpu = Cpu::default();
 
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DataType::Float32);
+    let a = builder.output_param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Int32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.finish(body);

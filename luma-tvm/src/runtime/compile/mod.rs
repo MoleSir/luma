@@ -25,9 +25,8 @@ pub trait CompileBackend: Sized {
 
     /// Run one call.
     ///
-    /// Inputs follow the order of non-output buffer parameters in
-    /// `Function::params`; the returned outputs follow the order of written
-    /// buffer parameters.
+    /// Inputs follow the order of `ParamKind::Input` entries in `Function::params`;
+    /// the returned outputs follow the order of `ParamKind::Output` entries.
     fn execute(&self, inputs: &[DynTensor<Self::Dev>]) -> Result<Vec<DynTensor<Self::Dev>>, Self::Error>;
 }
 

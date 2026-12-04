@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::ir::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, Function, IterType, Param, Stmt, UnaryOp, VarId};
+use crate::ir::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId};
 
 // Expression precedence, from loosest to tightest.
 const PREC_OR: u8 = 0;
@@ -25,11 +25,11 @@ impl Printer {
         let mut printer = Self { var_names: HashMap::new(), buffer_names: HashMap::new() };
 
         for param in &func.params {
-            match param {
-                Param::Var(var) => {
+            match &param.kind {
+                ParamKind::Scalar(var) => {
                     printer.var_names.insert(var.id, var.name.clone());
                 }
-                Param::Buffer(buffer) => {
+                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
                     printer.buffer_names.insert(buffer.id, buffer.name.clone());
                 }
             }
@@ -237,9 +237,9 @@ impl fmt::Display for Function {
             if index > 0 {
                 write!(f, ", ")?;
             }
-            match param {
-                Param::Var(var) => write!(f, "{}: T.{}", printer.var_name(var.id), var.dtype)?,
-                Param::Buffer(buffer) => {
+            match &param.kind {
+                ParamKind::Scalar(var) => write!(f, "{}: T.{}", printer.var_name(var.id), var.dtype)?,
+                ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
                     write!(f, "{}: T.Buffer({}, \"{}\")", buffer.name, printer.shape(&buffer.ty.shape), buffer.ty.dtype)?
                 }
             }
