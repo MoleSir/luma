@@ -1,9 +1,10 @@
+use crate::graph::Scalar;
 use crate::{
     Graph, ValueId,
     backend::tvm::{TvmCompileError, TvmCompileResult},
 };
-use luma_tensor::{BinaryOp as LumaBinaryOp, DType};
-use luma_tvm::ir::{DataType, TensorType, relax, tir};
+use luma_tensor::{BinaryOp as LumaBinaryOp, CmpOp as LumaCmpOp, DType};
+use luma_tvm::ir::{DataType, FloatDType, IntDType, TensorType, relax, te, tir};
 use std::collections::HashMap;
 
 pub fn to_binary_op(op: LumaBinaryOp) -> tir::BinaryOp {
@@ -14,6 +15,25 @@ pub fn to_binary_op(op: LumaBinaryOp) -> tir::BinaryOp {
         LumaBinaryOp::Div => tir::BinaryOp::Div,
         LumaBinaryOp::Maximum => tir::BinaryOp::Max,
         LumaBinaryOp::Minimum => tir::BinaryOp::Min,
+    }
+}
+
+pub fn to_cmp_op(op: LumaCmpOp) -> tir::CmpOp {
+    match op {
+        LumaCmpOp::Eq => tir::CmpOp::Eq,
+        LumaCmpOp::Ne => tir::CmpOp::Ne,
+        LumaCmpOp::Le => tir::CmpOp::Le,
+        LumaCmpOp::Ge => tir::CmpOp::Ge,
+        LumaCmpOp::Lt => tir::CmpOp::Lt,
+        LumaCmpOp::Gt => tir::CmpOp::Gt,
+    }
+}
+
+pub fn to_scalar_expr(scalar: Scalar) -> te::Expr {
+    match scalar {
+        Scalar::F64(value) => te::Expr::FloatImm { dtype: FloatDType::F32, value },
+        Scalar::I64(value) => te::Expr::IntImm { dtype: IntDType::I64, value },
+        Scalar::Bool(value) => te::Expr::BoolImm(value),
     }
 }
 

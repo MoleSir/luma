@@ -1,8 +1,8 @@
 use super::*;
-use crate::{NodeOp, backend::GraphBackend};
-use luma_cpu::{Cpu, CpuFloatStorage};
+use crate::{NodeOp, Scalar, backend::GraphBackend};
+use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_nn::{Module, ModuleForward, Parameter};
-use luma_tensor::{BinaryOp, Device, Float, FloatDType, Tensor};
+use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, ReduceOp, Tensor};
 use luma_tvm::runtime::compile::c::CKernelBackend;
 
 fn cc_available() -> bool {
@@ -37,6 +37,142 @@ fn binary_add_graph_runs() {
         _ => panic!("unexpected storage"),
     };
     assert_eq!(values, vec![11.0, 22.0, 33.0, 44.0]);
+}
+
+#[test]
+fn scalar_cmp_cast_logical_graph_runs() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mut graph = Graph::default();
+    let a = graph.add_value(DType::F32, Shape::new(vec![4]));
+    graph.mark_input(a);
+
+    let shifted = graph.add_node(NodeOp::BinaryScalarRhs(Scalar::F64(2.0), BinaryOp::Add), vec![a], DType::F32, Shape::new(vec![4]));
+    let gt = graph.add_node(NodeOp::CmpScalar(Scalar::F64(0.0), CmpOp::Gt), vec![shifted], DType::Bool, Shape::new(vec![4]));
+    let lt = graph.add_node(NodeOp::CmpScalar(Scalar::F64(10.0), CmpOp::Lt), vec![shifted], DType::Bool, Shape::new(vec![4]));
+    let and = graph.add_node(NodeOp::And, vec![gt, lt], DType::Bool, Shape::new(vec![4]));
+    let or = graph.add_node(NodeOp::Or, vec![gt, lt], DType::Bool, Shape::new(vec![4]));
+    let xor = graph.add_node(NodeOp::Xor, vec![gt, lt], DType::Bool, Shape::new(vec![4]));
+    let not = graph.add_node(NodeOp::Not, vec![gt], DType::Bool, Shape::new(vec![4]));
+    let cast = graph.add_node(NodeOp::Cast(DType::I32), vec![shifted], DType::I32, Shape::new(vec![4]));
+    for out in [and, or, xor, not, cast] {
+        graph.mark_output(out);
+    }
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let input = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![-1.0, 0.0, 5.0, 10.0], Shape::new(vec![4]), &cpu).unwrap());
+    let outputs = executor.run(&[input]).unwrap();
+    assert_eq!(outputs.len(), 5);
+
+    let and_values = match &*outputs[0].as_bool().unwrap().storage_read().unwrap() {
+        CpuBoolStorage(values, _) => values.clone(),
+    };
+    let or_values = match &*outputs[1].as_bool().unwrap().storage_read().unwrap() {
+        CpuBoolStorage(values, _) => values.clone(),
+    };
+    let xor_values = match &*outputs[2].as_bool().unwrap().storage_read().unwrap() {
+        CpuBoolStorage(values, _) => values.clone(),
+    };
+    let not_values = match &*outputs[3].as_bool().unwrap().storage_read().unwrap() {
+        CpuBoolStorage(values, _) => values.clone(),
+    };
+    let cast_values = match &*outputs[4].as_int().unwrap().storage_read().unwrap() {
+        CpuIntStorage::I32(values, _) => values.clone(),
+        _ => panic!("unexpected int storage"),
+    };
+
+    assert_eq!(and_values, vec![true, true, true, false]);
+    assert_eq!(or_values, vec![true, true, true, true]);
+    assert_eq!(xor_values, vec![false, false, false, true]);
+    assert_eq!(not_values, vec![false, false, false, false]);
+    assert_eq!(cast_values, vec![1, 2, 7, 12]);
+}
+
+#[test]
+fn matmul_graph_runs() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mut graph = Graph::default();
+    let a = graph.add_value(DType::F32, Shape::new(vec![2, 3]));
+    let b = graph.add_value(DType::F32, Shape::new(vec![3, 2]));
+    graph.mark_input(a);
+    graph.mark_input(b);
+    let out = graph.add_node(NodeOp::Matmul, vec![a, b], DType::F32, Shape::new(vec![2, 2]));
+    graph.mark_output(out);
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap());
+    let b = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![3, 2]), &cpu).unwrap());
+    let outputs = executor.run(&[a, b]).unwrap();
+
+    let values = match &*outputs[0].as_float().unwrap().storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => panic!("unexpected float storage"),
+    };
+    assert_eq!(values, vec![22.0, 28.0, 49.0, 64.0]);
+}
+
+#[test]
+fn batched_matmul_graph_runs() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mut graph = Graph::default();
+    let a = graph.add_value(DType::F32, Shape::new(vec![2, 2, 3]));
+    let b = graph.add_value(DType::F32, Shape::new(vec![2, 3, 2]));
+    graph.mark_input(a);
+    graph.mark_input(b);
+    let out = graph.add_node(NodeOp::Matmul, vec![a, b], DType::F32, Shape::new(vec![2, 2, 2]));
+    graph.mark_output(out);
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let a_values = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let b_values = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(a_values, Shape::new(vec![2, 2, 3]), &cpu).unwrap());
+    let b = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(b_values, Shape::new(vec![2, 3, 2]), &cpu).unwrap());
+    let outputs = executor.run(&[a, b]).unwrap();
+
+    let values = match &*outputs[0].as_float().unwrap().storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => panic!("unexpected float storage"),
+    };
+    assert_eq!(values, vec![22.0, 28.0, 49.0, 64.0, 22.0, 28.0, 49.0, 64.0]);
+}
+
+#[test]
+fn reduce_graph_runs() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mut graph = Graph::default();
+    let a = graph.add_value(DType::F32, Shape::new(vec![2, 3]));
+    graph.mark_input(a);
+    let out = graph.add_node(NodeOp::Reduce(ReduceOp::Sum, vec![1]), vec![a], DType::F32, Shape::new(vec![2]));
+    graph.mark_output(out);
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap());
+    let outputs = executor.run(&[a]).unwrap();
+
+    let values = match &*outputs[0].as_float().unwrap().storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => panic!("unexpected float storage"),
+    };
+    assert_eq!(values, vec![6.0, 15.0]);
 }
 
 #[derive(Module)]
