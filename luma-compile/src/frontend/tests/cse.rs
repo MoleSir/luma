@@ -1,9 +1,9 @@
 use crate::frontend::cse::cse;
 use crate::frontend::verify::verify;
 use crate::{Graph, NodeOp, Scalar};
+use luma_cpu::Cpu;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, FloatUnaryOp, Shape, Tensor};
-use luma_cpu::Cpu;
 
 /// 相同子图合并：两个 add(x, y) → 一个。
 #[test]

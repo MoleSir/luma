@@ -1243,6 +1243,7 @@ dependencies = [
  "luma-macros",
  "luma-nn",
  "luma-tensor",
+ "luma-tvm",
  "thiserror 2.0.19",
  "thiserrorctx",
 ]

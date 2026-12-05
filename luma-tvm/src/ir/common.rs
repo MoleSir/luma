@@ -89,6 +89,7 @@ pub enum BinaryOp {
     Min,
     And,
     Or,
+    Xor,
 }
 
 /// Shared by TIR and TE expressions.

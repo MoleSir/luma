@@ -117,6 +117,10 @@ impl Expr {
         Expr::Cast { dtype, value: Box::new(self) }
     }
 
+    pub fn binary(lhs: impl Into<Expr>, rhs: impl Into<Expr>, op: BinaryOp) -> Expr {
+        Expr::Binary { op, lhs: Box::new(lhs.into()), rhs: Box::new(rhs.into()) }
+    }
+
     pub fn max(self, rhs: impl Into<Expr>) -> Expr {
         Expr::Binary { op: BinaryOp::Max, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
     }
@@ -231,7 +235,7 @@ impl Expr {
             Expr::Var { dtype, .. } => Ok(*dtype),
             Expr::Load { tensor, .. } => tensor.dtype(),
             Expr::Binary { op, lhs, rhs } => match op {
-                BinaryOp::And | BinaryOp::Or => Ok(DataType::Bool),
+                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => Ok(DataType::Bool),
                 _ => promote_dtype(lhs.dtype()?, rhs.dtype()?),
             },
             Expr::Unary { op: UnaryOp::Neg, value } => value.dtype(),

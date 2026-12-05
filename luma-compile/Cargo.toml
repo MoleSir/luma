@@ -9,11 +9,13 @@ license = { workspace = true }
 
 [features]
 cuda = ["dep:luma-cuda", "luma-nn/cuda"]
+# tvm = ["dep:luma-tvm"]
 
 [dependencies]
 luma-tensor = { workspace = true }
 luma-cpu = { workspace = true }
 luma-cuda = { workspace = true, optional = true }
+luma-tvm = { workspace = true }
 luma-nn = { workspace = true }
 luma-macros = { workspace = true }
 thiserror = { workspace = true }

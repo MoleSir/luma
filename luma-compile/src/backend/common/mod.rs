@@ -7,7 +7,7 @@
 //!    malformed graphs, e.g. a `Bool` fed into `Matmul`;
 //! 3. **materialises constants once** (`DynTensor::from_bytes`) and allocates
 //!    one slot per value, partitioned into three typed arrays;
-//! 4. **lowers** each node into a type-specialised [`Step`], so [`GraphExecutor::run`]
+//! 4. **lowers** each node into a type-specialised [`Step`], so [`NativeGraphBackend::run`]
 //!    contains no kind dispatch.
 //!
 //! `run` validates the inputs against the recorded shapes/dtypes, stores them
@@ -27,19 +27,19 @@ use step::Slot;
 pub use step::Step;
 
 use luma_tensor::dtype::{BoolDType, DType};
-use luma_tensor::{BinaryOp, Bool, CmpOp, Device, DynTensor, Float, Int, DTypeKindTag, Shape, Tensor};
+use luma_tensor::{BinaryOp, Bool, CmpOp, DTypeKindTag, Device, DynTensor, Float, Int, Shape, Tensor};
 
 use crate::graph::Graph;
 use crate::{CompileResult, ExecuteError};
 
 // ============================================================================
-//    GraphExecutor
+//    NativeGraphBackend
 // ============================================================================
 
 /// A [`Graph`] compiled for a concrete device `D`: constants materialised
 /// once, intermediate values slotted into three per-kind arrays, nodes lowered
 /// into a type-specialised step list.
-pub struct GraphExecutor<D: Device> {
+pub struct NativeGraphBackend<D: Device> {
     device: D,
     floats: Vec<Option<Tensor<D, Float>>>,
     ints: Vec<Option<Tensor<D, Int>>>,
@@ -52,7 +52,7 @@ pub struct GraphExecutor<D: Device> {
     outputs: Vec<Slot>,
 }
 
-impl<D: Device> GraphExecutor<D> {
+impl<D: Device> NativeGraphBackend<D> {
     /// Compile a graph: kind inference + validation, slot allocation, one-time
     /// constant materialisation, and lowering into typed steps.
     pub fn compile(graph: &Graph, device: &D) -> CompileResult<Self> {
@@ -513,13 +513,26 @@ impl<D: Device> GraphExecutor<D> {
     }
 }
 
+impl<D: Device> super::GraphBackend for NativeGraphBackend<D> {
+    type Dev = D;
+    type Err = crate::CompileError;
+
+    fn compile(graph: &Graph, device: &D) -> Result<Self, Self::Err> {
+        NativeGraphBackend::compile(graph, device)
+    }
+
+    fn run(&mut self, inputs: &[DynTensor<D>]) -> Result<Vec<DynTensor<D>>, Self::Err> {
+        NativeGraphBackend::run(self, inputs)
+    }
+}
+
 impl Graph {
     /// Compile the graph for execution on `device`.
     ///
     /// A one-time, per-device step: kind inference (with validation),
     /// constant materialisation, and lowering into a type-specialised plan.
-    /// Run the result with [`GraphExecutor::run`].
-    pub fn compile<D: Device>(&self, device: &D) -> CompileResult<GraphExecutor<D>> {
-        GraphExecutor::compile(self, device)
+    /// Run the result with [`NativeGraphBackend::run`].
+    pub fn compile<D: Device>(&self, device: &D) -> CompileResult<NativeGraphBackend<D>> {
+        NativeGraphBackend::compile(self, device)
     }
 }

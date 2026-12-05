@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use luma_compile::{Graph, GraphExecutor, NodeOp};
+use luma_compile::{Graph, NativeGraphBackend, NodeOp};
 use luma_cpu::{Cpu, CpuAllocator, PoolAllocator};
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, FloatUnaryOp, Shape, Tensor};
@@ -35,7 +35,7 @@ fn pooled_executor_reuses_across_runs() {
     let o = g.add_node(NodeOp::Binary(BinaryOp::Add), vec![c, c], DType::F32, Shape::from((2, 2)));
     g.mark_output(o);
 
-    let mut exec = GraphExecutor::compile(&g, &cpu).unwrap();
+    let mut exec = NativeGraphBackend::compile(&g, &cpu).unwrap();
     let input = Tensor::<Cpu>::from_slice(&[1.0, 2.0, 3.0, 4.0], (2, 2), (&cpu, FloatDType::F32)).unwrap();
     let expected = vec![4.0, 64.0, 324.0, 1024.0]; // 4x^4
 
@@ -74,7 +74,7 @@ fn chain_without_pool_is_correct() {
     let o = g.add_node(NodeOp::Binary(BinaryOp::Add), vec![c, c], DType::F32, Shape::from((2, 2)));
     g.mark_output(o);
 
-    let mut exec = GraphExecutor::compile(&g, &cpu).unwrap();
+    let mut exec = NativeGraphBackend::compile(&g, &cpu).unwrap();
     let input = Tensor::<Cpu>::from_slice(&[1.0, 2.0, 3.0, 4.0], (2, 2), (&cpu, FloatDType::F32)).unwrap();
     let expected = vec![4.0, 64.0, 324.0, 1024.0];
 
@@ -100,7 +100,7 @@ fn pooled_linear_inference_steady_state() {
     let graph = luma_compile::trace(&linear, &x).unwrap();
     let mut g = graph.lock().unwrap().clone();
     g.optimize().unwrap();
-    let mut exec = GraphExecutor::compile(&g, &cpu).unwrap();
+    let mut exec = NativeGraphBackend::compile(&g, &cpu).unwrap();
 
     // run 1 建立稳态，run 2+ 零新增系统分配
     let mut out = exec.run(&[x.clone().into()]).unwrap();

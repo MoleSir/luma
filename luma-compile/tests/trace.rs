@@ -2,10 +2,10 @@
 //! nodes for a handful of modules without running any kernel. Device-independent.
 
 use luma_compile::{NodeOp, Scalar, Trace, Traced, trace};
+use luma_cpu::Cpu;
 use luma_nn::Linear;
 use luma_nn::functional::linear;
 use luma_nn::loss::CrossEntropyLoss;
-use luma_cpu::Cpu;
 use luma_tensor::dtype::{BoolDType, FloatDType, IntDType};
 use luma_tensor::{BinaryOp, Bool, DType, Float, FloatUnaryOp, Int, Tensor};
 

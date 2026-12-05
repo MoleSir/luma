@@ -1,5 +1,5 @@
 use super::{dce::dce, util};
-use crate::{CompileResult, Graph, GraphExecutor};
+use crate::{CompileResult, Graph, NativeGraphBackend};
 use luma_cpu::Cpu;
 use luma_tensor::DynTensor;
 use std::collections::HashMap;
@@ -50,7 +50,7 @@ pub fn fold(graph: Graph) -> CompileResult<Graph> {
         sub.mark_output(tin);
 
         // 用 Cpu executor 执行临时图（无输入）
-        let mut exec = GraphExecutor::<Cpu>::compile(&sub, &Cpu::default())?;
+        let mut exec = NativeGraphBackend::<Cpu>::compile(&sub, &Cpu::default())?;
         let out = exec.run(&[])?;
         let bytes = match &out[0] {
             DynTensor::Float(t) => t.to_bytes()?,

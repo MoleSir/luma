@@ -14,7 +14,8 @@ members = [
     "luma-onnx",
     "luma-ml",
     "luma-flash-attn",
-    "luma-dist", "luma-tvm",
+    "luma-dist", 
+    "luma-tvm",
 ]
 
 default-members = [
@@ -54,6 +55,7 @@ luma-onnx = { path = "./luma-onnx", package = "luma-onnx", version = "0.4.0" }
 luma-ml = { path = "./luma-ml", package = "luma-ml", version = "0.4.0" }
 luma-flash-attn = { path = "./luma-flash-attn", package = "luma-flash-attn", version = "0.4.0" }
 luma-dist = { path = "./luma-dist", package = "luma-dist", version = "0.4.0" }
+luma-tvm = { path = "./luma-tvm", package = "luma-tvm", version = "0.4.0" }
 
 thiserror = "2.0"
 libloading = "0.8"

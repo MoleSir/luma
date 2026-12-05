@@ -8,8 +8,8 @@ use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
 use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, grid};
 use luma_tvm::module::Module;
-use luma_tvm::runtime::compile::ModuleExecutor;
-use luma_tvm::runtime::compile::c::CpuBackend;
+use luma_tvm::runtime::compile::ModuleRuntime;
+use luma_tvm::runtime::compile::c::CKernelBackend;
 
 fn f32_tensor(values: Vec<f32>, shape: Vec<usize>, cpu: &Cpu) -> DynTensor<Cpu> {
     DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(values, Shape::new(shape), cpu).unwrap())
@@ -52,7 +52,7 @@ fn add_module() -> Module {
 fn executes_relax_call_tir() {
     require_cc!();
     let cpu = Cpu::default();
-    let executor = ModuleExecutor::<CpuBackend>::compile(add_module(), &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CKernelBackend>::compile(add_module(), &cpu, &Default::default()).unwrap();
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
@@ -70,7 +70,7 @@ fn executes_tir_entry() {
     let id = module.add_tir("main", add_tir()).unwrap();
     module.set_entry(id).unwrap();
 
-    let executor = ModuleExecutor::<CpuBackend>::compile(module, &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CKernelBackend>::compile(module, &cpu, &Default::default()).unwrap();
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
     let outputs = executor.run(&[a, b]).unwrap();
@@ -106,7 +106,7 @@ fn multi_output_module() -> Module {
 fn executes_multi_output_call_tir() {
     require_cc!();
     let cpu = Cpu::default();
-    let executor = ModuleExecutor::<CpuBackend>::compile(multi_output_module(), &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CKernelBackend>::compile(multi_output_module(), &cpu, &Default::default()).unwrap();
 
     let x = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let outputs = executor.run(&[x]).unwrap();

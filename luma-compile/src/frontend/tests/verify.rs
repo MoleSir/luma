@@ -1,9 +1,9 @@
 use crate::frontend::verify::{VerifyError, verify};
 use crate::{ConstData, Graph, Node, NodeOp, trace};
+use luma_cpu::Cpu;
 use luma_nn::Linear;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{DType, FloatUnaryOp, Shape, Tensor};
-use luma_cpu::Cpu;
 
 /// A minimal valid graph: one input, one Relu node, one output.
 fn valid_graph() -> Graph {

@@ -6,8 +6,8 @@ pub use error::*;
 mod lower;
 use crate::ir::tir::{DataType, IterType, IterVar, Var};
 pub use lower::*;
-mod ops;
-pub use ops::*;
+pub mod ops;
+pub use ops::{binary, binary_scalar_lhs, binary_scalar_rhs, cmp, cmp_scalar, matmul, unary, xor};
 
 pub fn placeholder(shape: impl Into<Vec<usize>>, dtype: DataType, name: impl Into<String>) -> Result<Tensor> {
     let node =

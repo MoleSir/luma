@@ -1,9 +1,9 @@
 use crate::frontend::fold::fold;
 use crate::frontend::verify::verify;
 use crate::{Graph, NodeOp, Scalar};
+use luma_cpu::Cpu;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, Shape, Tensor, UnaryOp};
-use luma_cpu::Cpu;
 
 /// arange（无输入常量节点）折叠成常量叶子，compile 只物化一次。
 #[test]

@@ -366,6 +366,7 @@ impl<'a> Printer<'a> {
                     BinaryOp::Min => Ok(format!("(({lhs}) < ({rhs}) ? ({lhs}) : ({rhs}))")),
                     BinaryOp::And => Ok(format!("({lhs} && {rhs})")),
                     BinaryOp::Or => Ok(format!("({lhs} || {rhs})")),
+                    BinaryOp::Xor => Ok(format!("({lhs} ^ {rhs})")),
                 }
             }
             Expr::Unary { op, value } => {

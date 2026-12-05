@@ -10,10 +10,10 @@
 use std::time::{Duration, Instant};
 
 use luma_compile::trace;
-use luma_nn::Linear;
 use luma_cpu::Cpu;
-use luma_tensor::dtype::FloatDType;
+use luma_nn::Linear;
 use luma_tensor::Tensor;
+use luma_tensor::dtype::FloatDType;
 
 const ITERS: usize = 100;
 

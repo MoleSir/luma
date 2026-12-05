@@ -54,7 +54,7 @@ impl From<TraceError> for luma_tensor::Error {
 /// Errors specific to executing a compiled graph on a concrete device.
 #[derive(thiserror::Error, Debug)]
 pub enum ExecuteError {
-    // ---- user-triggerable: `GraphExecutor::run` input validation ----
+    // ---- user-triggerable: `NativeGraphBackend::run` input validation ----
     #[error("executor: expected {expected} inputs, got {got}")]
     InputCountMismatch { expected: usize, got: usize },
 

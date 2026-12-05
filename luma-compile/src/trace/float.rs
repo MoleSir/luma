@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use luma_tensor::dtype::{BoolDType, FloatDType, IntDType};
 use luma_tensor::{
-    BinaryOp, CmpOp, DType, Float, FloatMeta, FloatOps, FloatUnaryOp, Layout, NnOpDefault, NnProvide, ReduceOp, Result,
-    Shape, Tensor, UnaryOp, ViewOp,
+    BinaryOp, CmpOp, DType, Float, FloatMeta, FloatOps, FloatUnaryOp, Layout, NnOpDefault, NnProvide, ReduceOp, Result, Shape, Tensor,
+    UnaryOp, ViewOp,
 };
 
 use super::{Trace, TraceBoolStorage, TraceFloatStorage, TraceIntStorage};

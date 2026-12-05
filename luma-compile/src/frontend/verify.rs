@@ -1,7 +1,7 @@
 //! Structural validation for a [`Graph`](crate::Graph): every invariant the
 //! executor (and the optimization passes) rely on, checked in one linear scan.
 //!
-//! `GraphExecutor::compile` runs `verify` first, so a broken graph fails here
+//! `NativeGraphBackend::compile` runs `verify` first, so a broken graph fails here
 //! with a precise message instead of panicking deep inside lowering.
 
 use crate::graph::NodeOp;

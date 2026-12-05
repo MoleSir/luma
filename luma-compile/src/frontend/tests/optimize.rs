@@ -1,9 +1,9 @@
 use crate::frontend::verify::verify;
 use crate::{Graph, NodeOp, Scalar};
+use luma_cpu::Cpu;
 use luma_nn::Linear;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, FloatUnaryOp, Shape, Tensor};
-use luma_cpu::Cpu;
 
 /// 端到端：trace Linear → optimize → compile/run，结果与直接 forward 一致。
 #[test]

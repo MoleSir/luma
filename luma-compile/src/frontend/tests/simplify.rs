@@ -1,9 +1,9 @@
 use crate::frontend::simplify::simplify;
 use crate::frontend::verify::verify;
 use crate::{Graph, NodeOp, Scalar};
+use luma_cpu::Cpu;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, FloatUnaryOp, Shape, Tensor, UnaryOp};
-use luma_cpu::Cpu;
 
 /// x + 0 → x（float 与 int 两种标量形式）。
 fn identity_graph(scalar: Scalar, op: BinaryOp) -> Graph {

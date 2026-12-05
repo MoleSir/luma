@@ -1,10 +1,13 @@
 mod common;
+// #[cfg(feature = "tvm")]
+pub mod tvm;
+
 pub mod mem;
 use crate::Graph;
-pub use common::{GraphExecutor, Step};
+pub use common::{NativeGraphBackend, Step};
 use luma_tensor::{Device, DynTensor};
 
-pub trait Executor: Sized {
+pub trait GraphBackend: Sized {
     type Dev: Device;
     type Err: std::error::Error;
 

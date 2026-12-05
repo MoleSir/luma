@@ -107,6 +107,7 @@ impl Printer {
                 BinaryOp::Min => (format!("T.min({}, {})", self.expr_at(lhs, 0), self.expr_at(rhs, 0)), PREC_ATOM),
                 BinaryOp::And => (self.binary(lhs, rhs, PREC_AND, PREC_AND + 1, "and"), PREC_AND),
                 BinaryOp::Or => (self.binary(lhs, rhs, PREC_OR, PREC_OR + 1, "or"), PREC_OR),
+                BinaryOp::Xor => (self.binary(lhs, rhs, PREC_AND, PREC_AND + 1, "^"), PREC_AND),
             },
             Expr::Unary { op, value } => match op {
                 UnaryOp::Neg => (format!("-{}", self.expr_at(value, PREC_NEG)), PREC_NEG),

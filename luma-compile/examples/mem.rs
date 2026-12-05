@@ -5,9 +5,9 @@
 
 use luma_compile::backend::mem::plan_memory;
 use luma_compile::trace;
+use luma_cpu::Cpu;
 use luma_macros::Module;
 use luma_nn::{Linear, ModuleForward, NnResult};
-use luma_cpu::Cpu;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{DType, Device, Float, Tensor};
 

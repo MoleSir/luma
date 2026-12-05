@@ -1,10 +1,10 @@
 use crate::frontend::dce::dce;
 use crate::frontend::verify::verify;
 use crate::{Graph, NodeOp, trace};
+use luma_cpu::Cpu;
 use luma_nn::Linear;
 use luma_tensor::dtype::FloatDType;
 use luma_tensor::{BinaryOp, DType, FloatUnaryOp, Shape, Tensor, UnaryOp};
-use luma_cpu::Cpu;
 
 /// 无死代码的图必须原样保留（节点数、值数不变），且通过 verify。
 #[test]
