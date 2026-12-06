@@ -414,8 +414,8 @@ mod tests {
         let func = lower(&c).unwrap();
         let text = func.to_string();
         assert!(text.contains("T.relu("), "{text}");
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
     }
 
     #[test]
@@ -434,8 +434,8 @@ mod tests {
         assert!(text.contains("T.axis.reduce"), "{text}");
         assert!(text.contains("C[iter0, iter1] ="), "{text}");
         assert!(!text.contains("C[iter0, iter1, k]"), "{text}");
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
     }
 
     #[test]
@@ -448,8 +448,8 @@ mod tests {
         let text = func.to_string();
         assert!(text.contains("with T.block(\"root\")"), "{text}");
         assert!(text.contains("with T.block(\"C\")"), "{text}");
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
         assert!(TirSchedule::new(func).is_ok());
     }
 
@@ -485,8 +485,8 @@ mod tests {
         let reduce_block = schedule.get_block("C_reduce0").unwrap();
         assert_eq!(schedule.get_loops(&reduce_block).unwrap().len(), 2);
 
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
     }
 
     #[test]
@@ -501,8 +501,8 @@ mod tests {
         let text = func.to_string();
         assert!(text.contains("with T.block(\"C_reduce0\")"), "{text}");
         assert!(text.contains("with T.block(\"C_reduce1\")"), "{text}");
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
     }
 
     #[test]
@@ -514,8 +514,8 @@ mod tests {
         let func = lower(&c).unwrap();
         let text = func.to_string();
         assert!(text.contains("with T.block(\"C_reduce0\")"), "{text}");
-        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
-        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
+        assert!(crate::runtime::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::rust::generate_rust(&func).is_ok());
     }
 
     #[test]

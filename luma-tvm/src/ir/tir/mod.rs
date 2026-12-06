@@ -1,5 +1,5 @@
-mod typing;
-pub use typing::*;
+mod model;
+pub use model::*;
 mod build;
 pub use build::*;
 mod print;

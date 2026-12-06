@@ -1,7 +1,7 @@
 mod codegen;
 mod error;
 mod kernel;
-use super::KernelBackend;
+use super::CompileBackend;
 use crate::ir::tir::{DataType, Function, Param, ParamKind};
 pub use codegen::{GenerateC, generate_c};
 pub use error::{CCompileError, CCompileResult};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::RwLockReadGuard;
 
 /// C JIT backend targeting luma's CPU device.
-pub struct CKernelBackend {
+pub struct CCompileBackend {
     device: Cpu,
     kernel: CompiledKernel,
 }
@@ -41,7 +41,7 @@ pub struct CCompileOptions {
     pub keep_source: bool,
 }
 
-impl CKernelBackend {
+impl CCompileBackend {
     pub fn compile_with(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
         for param in &func.params {
             match &param.kind {
@@ -180,7 +180,7 @@ impl CKernelBackend {
     }
 }
 
-impl KernelBackend for CKernelBackend {
+impl CompileBackend for CCompileBackend {
     type Dev = Cpu;
     type Options = CCompileOptions;
     type Error = CCompileError;

@@ -1,6 +1,6 @@
-mod typing;
+mod model;
 use std::rc::Rc;
-pub use typing::*;
+pub use model::*;
 mod error;
 pub use error::*;
 mod lower;

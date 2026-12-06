@@ -3,7 +3,7 @@ use crate::{NodeOp, Scalar, backend::GraphBackend};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_nn::{Linear, Module, ModuleForward, NnResult, Parameter};
 use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, FloatUnaryOp, ReduceOp, Tensor};
-use luma_tvm::runtime::compile::c::CKernelBackend;
+use luma_tvm::runtime::c::CCompileBackend;
 
 fn cc_available() -> bool {
     let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
@@ -58,7 +58,7 @@ fn binary_add_graph_runs() {
     let out = graph.add_node(NodeOp::Binary(BinaryOp::Add), vec![a, b], DType::F32, Shape::new(vec![4]));
     graph.mark_output(out);
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0], Shape::new(vec![4]), &cpu).unwrap());
     let b = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![10.0, 20.0, 30.0, 40.0], Shape::new(vec![4]), &cpu).unwrap());
 
@@ -94,7 +94,7 @@ fn scalar_cmp_cast_logical_graph_runs() {
         graph.mark_output(out);
     }
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let input = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![-1.0, 0.0, 5.0, 10.0], Shape::new(vec![4]), &cpu).unwrap());
     let outputs = executor.run(&[input]).unwrap();
     assert_eq!(outputs.len(), 5);
@@ -139,7 +139,7 @@ fn matmul_graph_runs() {
     let out = graph.add_node(NodeOp::Matmul, vec![a, b], DType::F32, Shape::new(vec![2, 2]));
     graph.mark_output(out);
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap());
     let b = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![3, 2]), &cpu).unwrap());
     let outputs = executor.run(&[a, b]).unwrap();
@@ -167,7 +167,7 @@ fn batched_matmul_graph_runs() {
     let out = graph.add_node(NodeOp::Matmul, vec![a, b], DType::F32, Shape::new(vec![2, 2, 2]));
     graph.mark_output(out);
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let a_values = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     let b_values = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(a_values, Shape::new(vec![2, 2, 3]), &cpu).unwrap());
@@ -195,7 +195,7 @@ fn reduce_graph_runs() {
     let out = graph.add_node(NodeOp::Reduce(ReduceOp::Sum, vec![1]), vec![a], DType::F32, Shape::new(vec![2]));
     graph.mark_output(out);
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let a = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap());
     let outputs = executor.run(&[a]).unwrap();
 
@@ -229,7 +229,7 @@ fn linear_like_graph_runs() {
     let out = graph.add_node(NodeOp::Binary(BinaryOp::Add), vec![y, b], DType::F32, Shape::new(vec![2, 4]));
     graph.mark_output(out);
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let x = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![6]), &cpu).unwrap());
     let w = DynTensor::Float(
         Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], Shape::new(vec![4, 3]), &cpu)
@@ -283,7 +283,7 @@ fn simple_nn_matches_forward() {
     let expected = net.forward(&x).expect("net forward").to_vec().unwrap();
 
     let graph = crate::trace(&net, &x).expect("trace model");
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().expect("read graph"), &cpu).expect("compile graph");
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().expect("read graph"), &cpu).expect("compile graph");
     let outputs = exe.run(&[DynTensor::Float(x)]).expect("run");
     assert_eq!(outputs.len(), 1);
     assert_close(&expected, &outputs[0].as_float().expect("as float").to_vec().unwrap());
@@ -302,7 +302,7 @@ fn linear_model_matches_forward() {
     let expected = linear.forward(&x).unwrap().to_vec().unwrap();
 
     let graph = crate::trace(&linear, &x).unwrap();
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
     let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
 
     assert_eq!(outputs.len(), 1);
@@ -327,7 +327,7 @@ fn batched_linear_model_matches_forward() {
     let expected = linear.forward(&x).unwrap().to_vec().unwrap();
 
     let graph = crate::trace(&linear, &x).unwrap();
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
     let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
 
     assert_eq!(outputs.len(), 1);
@@ -371,7 +371,7 @@ fn float_unary_graphs_run() {
         graph.mark_output(out);
     }
 
-    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let mut executor = TvmGraphBackend::<CCompileBackend>::compile(&graph, &cpu).unwrap();
     let x_tensor = Tensor::<Cpu, Float>::from_vec_f32(vec![0.1, 0.25, 0.5, 1.0, 2.0, 4.0], Shape::new(vec![6]), &cpu).unwrap();
     let expected: Vec<Vec<f64>> = ops.iter().map(|&op| native_float_unary(&x_tensor, op)).collect();
     let outputs = executor.run(&[DynTensor::Float(x_tensor)]).unwrap();
@@ -411,7 +411,7 @@ fn relu_mlp_matches_forward() {
     let expected = mlp.forward(&x).unwrap().to_vec().unwrap();
 
     let graph = crate::trace(&mlp, &x).unwrap();
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
     let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
 
     assert_eq!(outputs.len(), 1);
@@ -447,7 +447,7 @@ fn two_layer_mlp_matches_forward() {
     let x2 = Tensor::<Cpu, Float>::from_vec_f32(vec![-1.0, 0.5, 2.0, 3.0, -4.0, 0.0], Shape::new(vec![2, 3]), &cpu).unwrap();
 
     let graph = crate::trace(&mlp, &x1).unwrap();
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
 
     for x in [x1, x2] {
         let expected = mlp.forward(&x).unwrap().to_vec().unwrap();
@@ -484,7 +484,7 @@ fn linear_reduce_model_matches_forward() {
     let expected = model.forward(&x).unwrap().to_vec().unwrap();
 
     let graph = crate::trace(&model, &x).unwrap();
-    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let mut exe = TvmGraphBackend::<CCompileBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
     let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
 
     assert_eq!(outputs.len(), 1);

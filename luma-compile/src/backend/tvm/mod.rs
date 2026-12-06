@@ -8,16 +8,16 @@ pub use error::*;
 use crate::{ConstData, Graph, ValueId, backend::GraphBackend};
 use luma_tensor::{DType, DynTensor, Shape};
 use luma_tvm::ir::relax;
-use luma_tvm::runtime::compile::{KernelBackend, ModuleRuntime};
+use luma_tvm::runtime::{CompileBackend, ModuleRuntime};
 use std::collections::HashMap;
 
-pub struct TvmGraphBackend<B: KernelBackend> {
+pub struct TvmGraphBackend<B: CompileBackend> {
     module_runtime: ModuleRuntime<B>,
     constants: Vec<DynTensor<B::Dev>>,
     input_count: usize,
 }
 
-impl<B: KernelBackend> GraphBackend for TvmGraphBackend<B> {
+impl<B: CompileBackend> GraphBackend for TvmGraphBackend<B> {
     type Dev = B::Dev;
     type Err = TvmCompileError;
 

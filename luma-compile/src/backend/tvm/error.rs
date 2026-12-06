@@ -38,7 +38,7 @@ pub enum TvmCompileError {
     Module(#[from] luma_tvm::module::ModuleError),
 
     #[error(transparent)]
-    Runtime(#[from] luma_tvm::runtime::compile::ModuleRuntimeError),
+    Runtime(#[from] luma_tvm::runtime::RuntimeError),
 }
 
 pub type TvmCompileResult<T> = std::result::Result<T, TvmCompileError>;

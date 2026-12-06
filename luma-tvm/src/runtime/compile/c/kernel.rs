@@ -1,8 +1,8 @@
+use crate::ir::tir::{Function, Param, ParamKind};
 use super::codegen::generate_c;
 use super::error::{CCompileError, CCompileResult};
-use crate::ir::tir::{Function, Param, ParamKind};
-use crate::runtime::compile::c::CCompileOptions;
-use crate::runtime::compile::c::OpenMpPolicy;
+use super::CCompileOptions;
+use super::OpenMpPolicy;
 use std::ffi::c_void;
 use std::path::PathBuf;
 #[cfg(unix)]

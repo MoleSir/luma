@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
 use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, grid};
-use luma_tvm::runtime::compile::c::{CCompileError, CompiledKernel};
+use luma_tvm::runtime::c::{CCompileError, CompiledKernel};
 
 fn elementwise() -> Function {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
@@ -81,7 +81,7 @@ fn matmul_runs() {
 fn multi_stage_materializes_with_heap_buffers() {
     require_cc!();
     let func = chain();
-    let generated = luma_tvm::runtime::compile::c::generate_c(&func).unwrap();
+    let generated = luma_tvm::runtime::c::generate_c(&func).unwrap();
     assert!(generated.source.contains("calloc("), "{}", generated.source);
     assert!(generated.source.contains("free("), "{}", generated.source);
 
