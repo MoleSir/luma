@@ -381,6 +381,7 @@ mod tests {
     use super::*;
     use crate::ir::te::{compute, max, placeholder, reduce_axis, sum};
     use crate::ir::tir::Schedule as TirSchedule;
+    use crate::ir::{FloatUnaryOp, UnaryOp};
 
     fn gemm() -> (Tensor, Tensor, Tensor) {
         let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
@@ -402,6 +403,19 @@ mod tests {
         assert!(text.contains("with T.block(\"C\")"), "{text}");
         assert!(text.contains("for i"), "{text}");
         assert!(TirSchedule::new(func).is_ok());
+    }
+
+    #[test]
+    fn lowers_float_unary() {
+        let a = placeholder(vec![4], DataType::Float32, "A").unwrap();
+        let c = compute(vec![4], "C", |axes| Expr::Unary { op: UnaryOp::Float(FloatUnaryOp::Relu), value: Box::new(a.at([&axes[0]])) })
+            .unwrap();
+
+        let func = lower(&c).unwrap();
+        let text = func.to_string();
+        assert!(text.contains("T.relu("), "{text}");
+        assert!(crate::runtime::compile::c::generate_c(&func).is_ok());
+        assert!(crate::runtime::compile::rust::generate_rust(&func).is_ok());
     }
 
     #[test]

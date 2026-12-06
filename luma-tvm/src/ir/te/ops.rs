@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
 use crate::ir::tir::Var;
-use crate::ir::{BinaryOp, CmpOp, DataType, UnaryOp};
+use crate::ir::{BinaryOp, CmpOp, DataType, FloatUnaryOp, UnaryOp};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
 
@@ -266,6 +266,15 @@ pub fn unary(a: &Tensor, op: UnaryOp) -> Result<Tensor> {
     te::compute(shape, unique_name("unary"), |axes| Expr::Unary { op, value: Box::new(a.at(axes)) })
 }
 
+/// Elementwise float unary op.
+pub fn float_unary(a: &Tensor, op: FloatUnaryOp) -> Result<Tensor> {
+    let dtype = a.dtype()?;
+    if !matches!(dtype, DataType::Float16 | DataType::Float32) {
+        return Err(te::Error::Unsupported(format!("float unary requires a float input, got {dtype}")));
+    }
+    unary(a, UnaryOp::Float(op))
+}
+
 /// Elementwise comparison of two tensors of the same shape.
 pub fn cmp(a: &Tensor, b: &Tensor, op: CmpOp) -> Result<Tensor> {
     same_shape(a, b)?;
@@ -334,6 +343,17 @@ mod tests {
 
         let mask = cmp_scalar(&a, 0.0f32, CmpOp::Gt).unwrap();
         assert_eq!(mask.dtype().unwrap(), DataType::Bool);
+    }
+
+    #[test]
+    fn float_unary_builds_tensor() {
+        let a = f32_tensor([2, 3]);
+        let relu = float_unary(&a, FloatUnaryOp::Relu).unwrap();
+        assert_eq!(relu.shape(), &[2, 3]);
+        assert_eq!(relu.dtype().unwrap(), DataType::Float32);
+
+        let i = te::placeholder([2, 3], DataType::Int32, unique_name("int")).unwrap();
+        assert!(matches!(float_unary(&i, FloatUnaryOp::Relu), Err(te::Error::Unsupported(_))));
     }
 
     #[test]

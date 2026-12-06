@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::ir::tir::{AttrValue, BinaryOp, BufferId, CmpOp, Expr, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId};
+use crate::ir::tir::{
+    AttrValue, BinaryOp, BufferId, CmpOp, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId,
+};
 
 // Expression precedence, from loosest to tightest.
 const PREC_OR: u8 = 0;
@@ -112,6 +114,10 @@ impl Printer {
             Expr::Unary { op, value } => match op {
                 UnaryOp::Neg => (format!("-{}", self.expr_at(value, PREC_NEG)), PREC_NEG),
                 UnaryOp::Not => (format!("not {}", self.expr_at(value, PREC_NOT)), PREC_NOT),
+                UnaryOp::Float(FloatUnaryOp::LeakyRelu(slope)) => {
+                    (format!("T.leaky_relu({}, {slope:?})", self.expr_at(value, 0)), PREC_ATOM)
+                }
+                UnaryOp::Float(op) => (format!("T.{}({})", op.intrinsic_name(), self.expr_at(value, 0)), PREC_ATOM),
             },
             Expr::Cmp { op, lhs, rhs } => {
                 let op = match op {

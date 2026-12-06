@@ -92,11 +92,65 @@ pub enum BinaryOp {
     Xor,
 }
 
+/// Float-only unary operations shared by TIR and TE expressions.
+///
+/// Kept separate from [`UnaryOp`] because [`FloatUnaryOp::LeakyRelu`] carries a
+/// scalar parameter. The operand and result dtypes are the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FloatUnaryOp {
+    Exp,
+    Ln,
+    Sin,
+    Cos,
+    Tanh,
+    Sqr,
+    Sqrt,
+    Recip,
+    Gelu,
+    GeluErf,
+    Erf,
+    Relu,
+    LeakyRelu(f64),
+    Silu,
+    Sigmoid,
+    Floor,
+    Ceil,
+    Round,
+}
+
+impl FloatUnaryOp {
+    /// TVMScript-facing intrinsic name used by the TIR printer.
+    pub fn intrinsic_name(self) -> &'static str {
+        match self {
+            FloatUnaryOp::Exp => "exp",
+            FloatUnaryOp::Ln => "log",
+            FloatUnaryOp::Sin => "sin",
+            FloatUnaryOp::Cos => "cos",
+            FloatUnaryOp::Tanh => "tanh",
+            FloatUnaryOp::Sqr => "square",
+            FloatUnaryOp::Sqrt => "sqrt",
+            FloatUnaryOp::Recip => "reciprocal",
+            FloatUnaryOp::Gelu => "gelu",
+            FloatUnaryOp::GeluErf => "gelu_erf",
+            FloatUnaryOp::Erf => "erf",
+            FloatUnaryOp::Relu => "relu",
+            FloatUnaryOp::LeakyRelu(_) => "leaky_relu",
+            FloatUnaryOp::Silu => "silu",
+            FloatUnaryOp::Sigmoid => "sigmoid",
+            FloatUnaryOp::Floor => "floor",
+            FloatUnaryOp::Ceil => "ceil",
+            FloatUnaryOp::Round => "round",
+        }
+    }
+}
+
 /// Shared by TIR and TE expressions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UnaryOp {
     Neg,
     Not,
+    /// A float-only unary operation; the operand and result share its dtype.
+    Float(FloatUnaryOp),
 }
 
 /// The type of a tensor value: element dtype plus static shape.

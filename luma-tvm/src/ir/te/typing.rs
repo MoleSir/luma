@@ -1,7 +1,7 @@
 use super::{Error, Result};
 use crate::id::define_id;
 use crate::ir::tir::{IterVar, Var, VarId};
-use crate::ir::{BinaryOp, CmpOp, DataType, FloatDType, IntDType, UnaryOp};
+use crate::ir::{BinaryOp, CmpOp, DataType, FloatDType, FloatUnaryOp, IntDType, UnaryOp};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -142,6 +142,10 @@ impl Expr {
         Expr::Unary { op: UnaryOp::Not, value: Box::new(self) }
     }
 
+    pub fn float_unary(self, op: FloatUnaryOp) -> Expr {
+        Expr::Unary { op: UnaryOp::Float(op), value: Box::new(self) }
+    }
+
     pub fn select(self, true_value: impl Into<Expr>, false_value: impl Into<Expr>) -> Expr {
         Expr::Select { cond: Box::new(self), true_value: Box::new(true_value.into()), false_value: Box::new(false_value.into()) }
     }
@@ -240,6 +244,10 @@ impl Expr {
             },
             Expr::Unary { op: UnaryOp::Neg, value } => value.dtype(),
             Expr::Unary { op: UnaryOp::Not, .. } | Expr::Cmp { .. } => Ok(DataType::Bool),
+            Expr::Unary { op: UnaryOp::Float(_), value } => match value.dtype()? {
+                dtype @ (DataType::Float16 | DataType::Float32) => Ok(dtype),
+                dtype => Err(Error::Unsupported(format!("float unary requires a float operand, got {dtype}"))),
+            },
             Expr::Select { true_value, false_value, .. } => promote_dtype(true_value.dtype()?, false_value.dtype()?),
             Expr::Cast { dtype, .. } => Ok(*dtype),
             Expr::Reduce { value, .. } => value.dtype(),

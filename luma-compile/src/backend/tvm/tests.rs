@@ -2,7 +2,7 @@ use super::*;
 use crate::{NodeOp, Scalar, backend::GraphBackend};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_nn::{Linear, Module, ModuleForward, NnResult, Parameter};
-use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, ReduceOp, Tensor};
+use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, FloatUnaryOp, ReduceOp, Tensor};
 use luma_tvm::runtime::compile::c::CKernelBackend;
 
 fn cc_available() -> bool {
@@ -15,6 +15,30 @@ fn assert_close(expected: &[f64], got: &[f64]) {
     for (i, (e, g)) in expected.iter().zip(got).enumerate() {
         assert!((e - g).abs() < 1e-5, "mismatch at {i}: expected {e}, got {g}");
     }
+}
+
+fn native_float_unary(x: &Tensor<Cpu, Float>, op: FloatUnaryOp) -> Vec<f64> {
+    let y = match op {
+        FloatUnaryOp::Exp => x.exp(),
+        FloatUnaryOp::Ln => x.ln(),
+        FloatUnaryOp::Sin => x.sin(),
+        FloatUnaryOp::Cos => x.cos(),
+        FloatUnaryOp::Tanh => x.tanh(),
+        FloatUnaryOp::Sqr => x.sqr(),
+        FloatUnaryOp::Sqrt => x.sqrt(),
+        FloatUnaryOp::Recip => x.recip(),
+        FloatUnaryOp::Gelu => x.gelu(),
+        FloatUnaryOp::GeluErf => x.gelu_erf(),
+        FloatUnaryOp::Erf => x.erf(),
+        FloatUnaryOp::Relu => x.relu(),
+        FloatUnaryOp::LeakyRelu(slope) => x.leaky_relu(slope),
+        FloatUnaryOp::Silu => x.silu(),
+        FloatUnaryOp::Sigmoid => x.sigmoid(),
+        FloatUnaryOp::Floor => x.floor(),
+        FloatUnaryOp::Ceil => x.ceil(),
+        FloatUnaryOp::Round => x.round(),
+    };
+    y.unwrap().to_vec().unwrap()
 }
 
 #[test]
@@ -303,6 +327,90 @@ fn batched_linear_model_matches_forward() {
     let expected = linear.forward(&x).unwrap().to_vec().unwrap();
 
     let graph = crate::trace(&linear, &x).unwrap();
+    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
+
+    assert_eq!(outputs.len(), 1);
+    assert_close(&expected, &outputs[0].as_float().unwrap().to_vec().unwrap());
+}
+
+#[test]
+fn float_unary_graphs_run() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let ops = [
+        FloatUnaryOp::Exp,
+        FloatUnaryOp::Ln,
+        FloatUnaryOp::Sin,
+        FloatUnaryOp::Cos,
+        FloatUnaryOp::Tanh,
+        FloatUnaryOp::Sqr,
+        FloatUnaryOp::Sqrt,
+        FloatUnaryOp::Recip,
+        FloatUnaryOp::Gelu,
+        FloatUnaryOp::GeluErf,
+        FloatUnaryOp::Erf,
+        FloatUnaryOp::Relu,
+        FloatUnaryOp::LeakyRelu(0.01),
+        FloatUnaryOp::Silu,
+        FloatUnaryOp::Sigmoid,
+        FloatUnaryOp::Floor,
+        FloatUnaryOp::Ceil,
+        FloatUnaryOp::Round,
+    ];
+
+    let mut graph = Graph::default();
+    let x = graph.add_value(DType::F32, Shape::new(vec![6]));
+    graph.mark_input(x);
+    for op in ops {
+        let out = graph.add_node(NodeOp::FloatUnary(op), vec![x], DType::F32, Shape::new(vec![6]));
+        graph.mark_output(out);
+    }
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let x_tensor = Tensor::<Cpu, Float>::from_vec_f32(vec![0.1, 0.25, 0.5, 1.0, 2.0, 4.0], Shape::new(vec![6]), &cpu).unwrap();
+    let expected: Vec<Vec<f64>> = ops.iter().map(|&op| native_float_unary(&x_tensor, op)).collect();
+    let outputs = executor.run(&[DynTensor::Float(x_tensor)]).unwrap();
+
+    assert_eq!(outputs.len(), ops.len());
+    for (i, output) in outputs.iter().enumerate() {
+        assert_close(&expected[i], &output.as_float().unwrap().to_vec().unwrap());
+    }
+}
+
+#[derive(Module)]
+struct ReluMlp<D: Device> {
+    l1: Linear<D>,
+    l2: Linear<D>,
+}
+
+impl<D: Device> ModuleForward<D> for ReluMlp<D> {
+    type Input = Tensor<D, Float>;
+    type Output = Tensor<D, Float>;
+
+    fn forward(&self, input: &Self::Input) -> NnResult<Self::Output> {
+        let hidden = self.l1.forward(input)?.relu()?;
+        self.l2.forward(&hidden)
+    }
+}
+
+#[test]
+fn relu_mlp_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mlp = ReluMlp { l1: Linear::new(3, 5, true, &cpu).unwrap(), l2: Linear::new(5, 2, true, &cpu).unwrap() };
+    let x = Tensor::<Cpu, Float>::from_vec_f32(vec![-1.0, 2.0, -3.0, 4.0, -5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap();
+    let expected = mlp.forward(&x).unwrap().to_vec().unwrap();
+
+    let graph = crate::trace(&mlp, &x).unwrap();
     let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
     let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
 

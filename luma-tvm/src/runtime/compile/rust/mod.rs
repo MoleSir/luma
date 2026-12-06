@@ -4,8 +4,8 @@ use std::collections::hash_map::Entry;
 use thiserror::Error;
 
 use crate::ir::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, Function, IntDType, IterType,
-    ParamKind, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function,
+    IntDType, IterType, ParamKind, Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -110,6 +110,19 @@ impl<'a> Printer<'a> {
         self.out.push_str("#[inline]\n");
         self.out.push_str("fn tir_floormod(a: i64, b: i64) -> i64 {\n");
         self.out.push_str("    a - tir_floordiv(a, b) * b\n");
+        self.out.push_str("}\n\n");
+        self.out.push_str("#[inline]\n");
+        self.out.push_str("fn tir_erf(x: f32) -> f32 {\n");
+        self.out.push_str("    let sign = if x < 0.0f32 { -1.0f32 } else { 1.0f32 };\n");
+        self.out.push_str("    let x = x.abs();\n");
+        self.out.push_str("    let t = 1.0f32 / (1.0f32 + 0.3275911f32 * x);\n");
+        self.out.push_str("    let y = 1.0f32\n");
+        self.out.push_str(
+            "        - (((((1.061405429f32 * t - 1.453152027f32) * t) + 1.421413741f32) * t - 0.284496736f32) * t + 0.254829592f32)\n",
+        );
+        self.out.push_str("            * t\n");
+        self.out.push_str("            * (-x * x).exp();\n");
+        self.out.push_str("    sign * y\n");
         self.out.push_str("}\n\n");
 
         let function_name = match self.func.attrs.get("global_symbol") {
@@ -358,6 +371,7 @@ impl<'a> Printer<'a> {
                 match op {
                     UnaryOp::Neg => Ok(format!("(-{value})")),
                     UnaryOp::Not => Ok(format!("(!{value})")),
+                    UnaryOp::Float(op) => float_unary_expr(*op, &value),
                 }
             }
             Expr::Cmp { op, lhs, rhs } => {
@@ -436,6 +450,44 @@ fn float_literal(dtype: FloatDType, value: f64) -> RustResult<String> {
         }
         FloatDType::F16 => Err(RustError::UnsupportedDtype(DataType::Float16)),
     }
+}
+
+fn float_unary_expr(op: FloatUnaryOp, value: &str) -> RustResult<String> {
+    let f32_lit = |value: f64| float_literal(FloatDType::F32, value);
+    Ok(match op {
+        FloatUnaryOp::Exp => format!("({value}).exp()"),
+        FloatUnaryOp::Ln => format!("({value}).ln()"),
+        FloatUnaryOp::Sin => format!("({value}).sin()"),
+        FloatUnaryOp::Cos => format!("({value}).cos()"),
+        FloatUnaryOp::Tanh => format!("({value}).tanh()"),
+        FloatUnaryOp::Sqr => format!("(({value}) * ({value}))"),
+        FloatUnaryOp::Sqrt => format!("({value}).sqrt()"),
+        FloatUnaryOp::Recip => format!("(1.0f32 / ({value}))"),
+        FloatUnaryOp::Gelu => {
+            let half = f32_lit(0.5)?;
+            let sqrt_2_over_pi = f32_lit(0.797_884_560_802_865_4)?;
+            let coef = f32_lit(0.044715)?;
+            format!(
+                "(({half} * ({value})) * (1.0f32 + ({sqrt_2_over_pi} * (({value}) + {coef} * (({value}) * ({value}) * ({value})))).tanh()))"
+            )
+        }
+        FloatUnaryOp::GeluErf => {
+            let half = f32_lit(0.5)?;
+            let frac_1_sqrt_2 = f32_lit(std::f64::consts::FRAC_1_SQRT_2)?;
+            format!("(({half} * ({value})) * (1.0f32 + tir_erf(({value}) * {frac_1_sqrt_2})))")
+        }
+        FloatUnaryOp::Erf => format!("tir_erf({value})"),
+        FloatUnaryOp::Relu => format!("(if ({value}) < 0.0f32 {{ 0.0f32 }} else {{ ({value}) }})"),
+        FloatUnaryOp::LeakyRelu(slope) => {
+            let slope = f32_lit(slope)?;
+            format!("(if ({value}) > 0.0f32 {{ ({value}) }} else {{ ({value}) * {slope} }})")
+        }
+        FloatUnaryOp::Silu => format!("(({value}) / (1.0f32 + (-({value})).exp()))"),
+        FloatUnaryOp::Sigmoid => format!("(1.0f32 / (1.0f32 + (-({value})).exp()))"),
+        FloatUnaryOp::Floor => format!("({value}).floor()"),
+        FloatUnaryOp::Ceil => format!("({value}).ceil()"),
+        FloatUnaryOp::Round => format!("({value}).round()"),
+    })
 }
 
 fn zero_literal(dtype: DataType) -> RustResult<&'static str> {

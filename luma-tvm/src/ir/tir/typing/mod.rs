@@ -3,7 +3,7 @@ pub mod expr;
 pub mod stmt;
 pub mod var;
 use crate::id::define_id;
-pub use crate::ir::{AttrValue, BinaryOp, CmpOp, DataType, FloatDType, IntDType, TensorType, UnaryOp};
+pub use crate::ir::{AttrValue, BinaryOp, CmpOp, DataType, FloatDType, FloatUnaryOp, IntDType, TensorType, UnaryOp};
 use std::collections::HashMap;
 
 // =============================================================================

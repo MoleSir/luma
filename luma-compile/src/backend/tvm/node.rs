@@ -43,6 +43,10 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
             require_arity(&inputs, 1, index, &node.op)?;
             te::ops::cast(&inputs[0], utils::to_data_type(*dtype)?)?
         }
+        NodeOp::FloatUnary(op) => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::float_unary(&inputs[0], utils::to_float_unary_op(*op))?
+        }
         NodeOp::And => {
             require_arity(&inputs, 2, index, &node.op)?;
             te::ops::and(&inputs[0], &inputs[1])?

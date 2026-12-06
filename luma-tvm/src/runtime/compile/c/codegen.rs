@@ -1,7 +1,7 @@
 use super::error::{CCompileError, CCompileResult};
 use crate::ir::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, ForKind, ForStmt, Function, IntDType, IterType,
-    ParamKind, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DataType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function,
+    IntDType, IterType, ParamKind, Stmt, UnaryOp, VarId,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -374,6 +374,7 @@ impl<'a> Printer<'a> {
                 match op {
                     UnaryOp::Neg => Ok(format!("(-{value})")),
                     UnaryOp::Not => Ok(format!("(!{value})")),
+                    UnaryOp::Float(op) => float_unary_expr(*op, &value),
                 }
             }
             Expr::Cmp { op, lhs, rhs } => {
@@ -430,6 +431,44 @@ fn float_literal(dtype: FloatDType, value: f64) -> CCompileResult<String> {
         }
         FloatDType::F16 => Err(CCompileError::UnsupportedDtype(DataType::Float16)),
     }
+}
+
+fn float_unary_expr(op: FloatUnaryOp, value: &str) -> CCompileResult<String> {
+    let f32_lit = |value: f64| float_literal(FloatDType::F32, value);
+    Ok(match op {
+        FloatUnaryOp::Exp => format!("expf({value})"),
+        FloatUnaryOp::Ln => format!("logf({value})"),
+        FloatUnaryOp::Sin => format!("sinf({value})"),
+        FloatUnaryOp::Cos => format!("cosf({value})"),
+        FloatUnaryOp::Tanh => format!("tanhf({value})"),
+        FloatUnaryOp::Sqr => format!("(({value}) * ({value}))"),
+        FloatUnaryOp::Sqrt => format!("sqrtf({value})"),
+        FloatUnaryOp::Recip => format!("(1.0f / ({value}))"),
+        FloatUnaryOp::Gelu => {
+            let half = f32_lit(0.5)?;
+            let sqrt_2_over_pi = f32_lit(0.797_884_560_802_865_4)?;
+            let coef = f32_lit(0.044715)?;
+            format!(
+                "(({half} * ({value})) * (1.0f + tanhf({sqrt_2_over_pi} * (({value}) + {coef} * (({value}) * ({value}) * ({value}))))))"
+            )
+        }
+        FloatUnaryOp::GeluErf => {
+            let half = f32_lit(0.5)?;
+            let frac_1_sqrt_2 = f32_lit(std::f64::consts::FRAC_1_SQRT_2)?;
+            format!("(({half} * ({value})) * (1.0f + erff(({value}) * {frac_1_sqrt_2})))")
+        }
+        FloatUnaryOp::Erf => format!("erff({value})"),
+        FloatUnaryOp::Relu => format!("(({value}) < 0.0f ? 0.0f : ({value}))"),
+        FloatUnaryOp::LeakyRelu(slope) => {
+            let slope = f32_lit(slope)?;
+            format!("(({value}) > 0.0f ? ({value}) : (({value}) * {slope}))")
+        }
+        FloatUnaryOp::Silu => format!("(({value}) / (1.0f + expf(-({value}))))"),
+        FloatUnaryOp::Sigmoid => format!("(1.0f / (1.0f + expf(-({value}))))"),
+        FloatUnaryOp::Floor => format!("floorf({value})"),
+        FloatUnaryOp::Ceil => format!("ceilf({value})"),
+        FloatUnaryOp::Round => format!("roundf({value})"),
+    })
 }
 
 fn row_major_strides(shape: &[usize]) -> CCompileResult<Vec<i64>> {
