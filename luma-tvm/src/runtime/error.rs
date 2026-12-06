@@ -1,6 +1,5 @@
 use crate::{FuncId, ModuleError, ir::relax};
 
-
 pub type RuntimeResult<T> = std::result::Result<T, RuntimeError>;
 
 #[derive(Debug, thiserror::Error)]

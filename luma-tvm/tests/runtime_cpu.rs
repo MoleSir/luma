@@ -7,7 +7,7 @@ use luma_tvm::ir::tir;
 use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, Stmt};
 use luma_tvm::runtime::CompileBackend;
 use luma_tvm::runtime::c::generate_c;
-use luma_tvm::runtime::c::{CCompileError, CCompileOptions, CCompileBackend, OpenMpPolicy};
+use luma_tvm::runtime::c::{CCompileBackend, CCompileError, CCompileOptions, OpenMpPolicy};
 
 fn f32_tensor(values: Vec<f32>, shape: Vec<usize>, cpu: &Cpu) -> Tensor<Cpu, Float> {
     Tensor::<Cpu, Float>::from_vec_f32(values, Shape::new(shape), cpu).unwrap()

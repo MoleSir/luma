@@ -5,7 +5,7 @@ use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::{DataType, Schedule};
 use luma_tvm::runtime::CompileBackend;
-use luma_tvm::runtime::c::{CCompileOptions, CCompileBackend};
+use luma_tvm::runtime::c::{CCompileBackend, CCompileOptions};
 
 fn main() {
     let n = 128usize;

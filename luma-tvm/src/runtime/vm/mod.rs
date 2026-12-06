@@ -1,5 +1,8 @@
-
-use crate::{ir::{DataType, FuncId, relax}, module::{FuncBody}, runtime::{Executable, CompileBackend, RuntimeError, RuntimeResult},};
+use crate::{
+    ir::{DataType, FuncId, relax},
+    module::FuncBody,
+    runtime::{CompileBackend, Executable, RuntimeError, RuntimeResult},
+};
 use luma_tensor::{DType, Device, DynTensor};
 use std::collections::HashMap;
 pub struct VirtualMachine<'a, B: CompileBackend> {
@@ -31,19 +34,18 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
             }
             FuncBody::Relax(func) => {
                 // 执行 relax，进入虚拟机
-                let value = self.eval_function(func, inputs)?;
+                let value = self.call_function(func, inputs)?;
                 Ok(flatten(value))
             }
         }
     }
 
-    fn eval_function(&self, func: &relax::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
+    fn call_function(&self, func: &relax::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
         if inputs.len() != func.params.len() {
             return Err(RuntimeError::InputCount { expected: func.params.len(), got: inputs.len() });
         }
 
-        let mut env = HashMap::with_capacity(func.params.len() + func.bindings.len());
-        // 遍历 func 的输入 parm 信息 + 真实的输入 arg
+        let mut args = Vec::with_capacity(inputs.len());
         for (index, (param, input)) in func.params.iter().zip(inputs).enumerate() {
             match &param.ty {
                 // 当前仅支持 Tensor 输入参数，检查输入 arg 的 shape 和 dtype
@@ -60,25 +62,42 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
                     return Err(RuntimeError::Unsupported(format!("non-tensor Relax parameter `{}`: {other:?}", param.name)));
                 }
             }
-            // 通过检查的 arg，记录到 env 映射中
-            // relax 的只是描述计算，所有其中的每个 value 没有真实数据，利用 env 记录这些 value id 的真实数据
-            env.insert(param.id, RuntimeValue::Tensor(input.clone()));
+            args.push(RuntimeValue::Tensor(input.clone()));
         }
 
-        // 处理完参数，env 当时保存每个 arg 的 id 对应的值
+        self.eval_function(func, &args)
+    }
+
+    /// Execute a Relax function with already-evaluated arguments.
+    ///
+    /// Each call gets its own environment: parameter values are bound to the
+    /// argument values, then bindings execute in order. `Call` recursion goes
+    /// through this method rather than sharing the caller's environment, so a
+    /// callee cannot observe or overwrite caller-local SSA values.
+    fn eval_function(&self, func: &relax::Function, args: &[RuntimeValue<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
+        if args.len() != func.params.len() {
+            return Err(RuntimeError::InputCount { expected: func.params.len(), got: args.len() });
+        }
+
+        let mut env = HashMap::with_capacity(func.params.len() + func.bindings.len());
+        for (param, value) in func.params.iter().zip(args) {
+            env.insert(param.id, value.clone());
+        }
+
         for binding in &func.bindings {
-            // 遍历 func 中的每个指令：对其中的 expr 求值
-            // 语义上，每个 binding 是一个 xx = xx; 为一个 value 赋值，可能用到其他 value 作为计算参数
-            let value = self.eval_expr(&binding.expr, &env)?;
-            // eval_expr 返回的就是这个 xx = xx; 的 expr 部分求值，保存其中 val 对应的 runtime 值
+            // 每个 binding 形如 `xx = expr`；求值 expr 后把它绑定到 dst。
+            let value = self.eval_expr(&binding.expr, &mut env)?;
             env.insert(binding.dst.id, value);
         }
 
-        // 对返回值求值
-        self.eval_expr(&func.ret, &env)
+        self.eval_expr(&func.ret, &mut env)
     }
 
-    fn eval_expr(&self, expr: &relax::Expr, env: &HashMap<relax::ValueId, RuntimeValue<B::Dev>>) -> RuntimeResult<RuntimeValue<B::Dev>> {
+    fn eval_expr(
+        &self,
+        expr: &relax::Expr,
+        env: &mut HashMap<relax::ValueId, RuntimeValue<B::Dev>>,
+    ) -> RuntimeResult<RuntimeValue<B::Dev>> {
         match expr {
             // 对 value，直接到 env 去查询，如果图是合理的，是可以查询得到的！
             relax::Expr::Value(id) => env.get(id).cloned().ok_or(RuntimeError::UnknownValue(*id)),
@@ -108,8 +127,21 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
                     Ok(RuntimeValue::Tuple(outputs.into_iter().map(RuntimeValue::Tensor).collect()))
                 }
             }
-            // 目前不支持 relax 调用 relax
-            relax::Expr::Call { .. } => Err(RuntimeError::Unsupported("Relax Call is not supported yet".to_string())),
+            relax::Expr::Call { callee, args } => {
+                let func = self.execute.module.get(*callee).ok_or(RuntimeError::UnknownFunction(*callee))?;
+                let func_body = match &func.body {
+                    FuncBody::Relax(func) => func,
+                    FuncBody::Tir(_) => {
+                        return Err(RuntimeError::Unsupported(format!("relax call to TIR function `{}`", func.name)));
+                    }
+                };
+
+                let mut arg_vals = Vec::with_capacity(args.len());
+                for arg in args {
+                    arg_vals.push(self.eval_expr(arg, env)?);
+                }
+                self.eval_function(func_body, &arg_vals)
+            }
             relax::Expr::Tuple(values) => {
                 let mut tuple = Vec::with_capacity(values.len());
                 for value in values {

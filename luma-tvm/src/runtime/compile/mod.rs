@@ -1,10 +1,12 @@
 pub mod c;
 pub mod rust;
-use std::collections::HashMap;
 use crate::{
-    ir::{FuncId, tir}, module::{FuncBody, Module}, runtime::{RuntimeError, RuntimeResult},
+    ir::{FuncId, tir},
+    module::{FuncBody, Module},
+    runtime::{RuntimeError, RuntimeResult},
 };
 use luma_tensor::{Device, DynTensor};
+use std::collections::HashMap;
 
 /// A compiled execution backend for a single [`Function`].
 ///
@@ -35,7 +37,7 @@ impl<B: CompileBackend> Executable<B> {
     pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
         module.validate()?;
 
-        // 编译所有 tir::Function 
+        // 编译所有 tir::Function
         let mut kernels = HashMap::new();
         for module_func in module.functions() {
             if let FuncBody::Tir(func) = &module_func.body {

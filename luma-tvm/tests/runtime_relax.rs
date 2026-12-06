@@ -62,6 +62,44 @@ fn executes_relax_call_tir() {
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 22.0, 33.0, 44.0]);
 }
 
+fn nested_call_module() -> Module {
+    let ty = ValueType::tensor([4], DataType::Float32);
+    let out = TensorType::new([4], DataType::Float32);
+    let mut module = Module::new();
+    let add_id = module.add_tir("add", add_tir()).unwrap();
+
+    let mut helper = FuncBuilder::new("helper", ty.clone());
+    let x = helper.param("x", ty.clone());
+    let y = helper.param("y", ty.clone());
+    let sum = helper.call_tir("sum", add_id, [x, y], vec![out.clone()]).unwrap();
+    helper.ret(sum);
+    let helper_id = module.add_relax("helper", helper.build().unwrap()).unwrap();
+
+    let mut main = FuncBuilder::new("main", ty.clone());
+    let x = main.param("x", ty.clone());
+    let y = main.param("y", ty.clone());
+    let first = main.call("first", helper_id, [x, y.clone()], ty.clone());
+    let second = main.call("second", helper_id, [first, y], ty.clone());
+    main.ret(second);
+    let main_id = module.add_relax("main", main.build().unwrap()).unwrap();
+    module.set_entry(main_id).unwrap();
+    module
+}
+
+#[test]
+fn executes_relax_call() {
+    require_cc!();
+    let cpu = Cpu::default();
+    let executor = ModuleRuntime::<CCompileBackend>::compile(nested_call_module(), &cpu, &Default::default()).unwrap();
+
+    let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
+    let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
+    let outputs = executor.run(&[a, b]).unwrap();
+
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(f32_values(&outputs[0]), vec![21.0, 42.0, 63.0, 84.0]);
+}
+
 #[test]
 fn executes_tir_entry() {
     require_cc!();

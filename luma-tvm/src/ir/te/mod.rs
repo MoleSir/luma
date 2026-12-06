@@ -1,6 +1,6 @@
 mod model;
-use std::rc::Rc;
 pub use model::*;
+use std::rc::Rc;
 mod error;
 pub use error::*;
 mod lower;

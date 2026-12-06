@@ -1,10 +1,10 @@
 mod compile;
-mod vm;
 mod error;
+mod vm;
 pub use compile::*;
+pub use error::*;
 use luma_tensor::DynTensor;
 pub use vm::*;
-pub use error::*;
 
 use crate::{FuncId, Module};
 
@@ -15,7 +15,7 @@ pub struct ModuleRuntime<B: CompileBackend> {
 impl<B: CompileBackend> ModuleRuntime<B> {
     pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
         let execute = Executable::compile(module, device, options)?;
-        Ok(Self {execute})
+        Ok(Self { execute })
     }
 
     pub fn run(&self, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
