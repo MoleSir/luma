@@ -21,23 +21,23 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
     let out = match &node.op {
         NodeOp::Binary(op) => {
             require_arity(&inputs, 2, index, &node.op)?;
-            te::binary(&inputs[0], &inputs[1], utils::to_binary_op(*op))?
+            te::ops::binary(&inputs[0], &inputs[1], utils::to_binary_op(*op))?
         }
         NodeOp::BinaryScalarRhs(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::binary_scalar_rhs(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_binary_op(*op))?
+            te::ops::binary_scalar_rhs(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_binary_op(*op))?
         }
         NodeOp::BinaryScalarLhs(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::binary_scalar_lhs(utils::to_scalar_expr(*scalar), &inputs[0], utils::to_binary_op(*op))?
+            te::ops::binary_scalar_lhs(utils::to_scalar_expr(*scalar), &inputs[0], utils::to_binary_op(*op))?
         }
         NodeOp::Cmp(op) => {
             require_arity(&inputs, 2, index, &node.op)?;
-            te::cmp(&inputs[0], &inputs[1], utils::to_cmp_op(*op))?
+            te::ops::cmp(&inputs[0], &inputs[1], utils::to_cmp_op(*op))?
         }
         NodeOp::CmpScalar(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::cmp_scalar(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_cmp_op(*op))?
+            te::ops::cmp_scalar(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_cmp_op(*op))?
         }
         NodeOp::Cast(dtype) => {
             require_arity(&inputs, 1, index, &node.op)?;
@@ -61,7 +61,7 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
         }
         NodeOp::Matmul => {
             require_arity(&inputs, 2, index, &node.op)?;
-            te::matmul(&inputs[0], &inputs[1])?
+            te::ops::matmul(&inputs[0], &inputs[1])?
         }
         NodeOp::Reduce(op, dims) => {
             require_arity(&inputs, 1, index, &node.op)?;
@@ -78,6 +78,30 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
             }
             let keepdim = out_value.shape.rank() == inputs[0].shape().len();
             te::ops::reduce(&inputs[0], kind, dims[0], keepdim)?
+        }
+        NodeOp::Reshape => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::reshape(&inputs[0], out_value.shape.dims().to_vec())?
+        }
+        NodeOp::Transpose(d1, d2) => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::transpose(&inputs[0], *d1, *d2)?
+        }
+        NodeOp::Permute(dims) => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::permute(&inputs[0], dims)?
+        }
+        NodeOp::Broadcast => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::broadcast(&inputs[0], out_value.shape.dims().to_vec())?
+        }
+        NodeOp::Squeeze(dim) => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::squeeze(&inputs[0], *dim)?
+        }
+        NodeOp::Unsqueeze(dim) => {
+            require_arity(&inputs, 1, index, &node.op)?;
+            te::ops::unsqueeze(&inputs[0], *dim)?
         }
         other => return Err(TvmCompileError::UnsupportedNode { node: index, op: other.to_string() }),
     };

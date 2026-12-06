@@ -1,13 +1,20 @@
 use super::*;
 use crate::{NodeOp, Scalar, backend::GraphBackend};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
-use luma_nn::{Module, ModuleForward, Parameter};
+use luma_nn::{Linear, Module, ModuleForward, NnResult, Parameter};
 use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, ReduceOp, Tensor};
 use luma_tvm::runtime::compile::c::CKernelBackend;
 
 fn cc_available() -> bool {
     let cc = std::env::var_os("LUMA_TVM_CC").unwrap_or_else(|| "cc".into());
     std::process::Command::new(cc).arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
+}
+
+fn assert_close(expected: &[f64], got: &[f64]) {
+    assert_eq!(expected.len(), got.len(), "output length mismatch");
+    for (i, (e, g)) in expected.iter().zip(got).enumerate() {
+        assert!((e - g).abs() < 1e-5, "mismatch at {i}: expected {e}, got {g}");
+    }
 }
 
 #[test]
@@ -175,6 +182,45 @@ fn reduce_graph_runs() {
     assert_eq!(values, vec![6.0, 15.0]);
 }
 
+#[test]
+fn linear_like_graph_runs() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mut graph = Graph::default();
+    let x = graph.add_value(DType::F32, Shape::new(vec![6]));
+    let w = graph.add_value(DType::F32, Shape::new(vec![4, 3]));
+    let bias = graph.add_value(DType::F32, Shape::new(vec![4]));
+    graph.mark_input(x);
+    graph.mark_input(w);
+    graph.mark_input(bias);
+
+    let x = graph.add_node(NodeOp::Reshape, vec![x], DType::F32, Shape::new(vec![2, 3]));
+    let wt = graph.add_node(NodeOp::Transpose(1, 0), vec![w], DType::F32, Shape::new(vec![3, 4]));
+    let y = graph.add_node(NodeOp::Matmul, vec![x, wt], DType::F32, Shape::new(vec![2, 4]));
+    let b = graph.add_node(NodeOp::Broadcast, vec![bias], DType::F32, Shape::new(vec![2, 4]));
+    let out = graph.add_node(NodeOp::Binary(BinaryOp::Add), vec![y, b], DType::F32, Shape::new(vec![2, 4]));
+    graph.mark_output(out);
+
+    let mut executor = TvmGraphBackend::<CKernelBackend>::compile(&graph, &cpu).unwrap();
+    let x = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![6]), &cpu).unwrap());
+    let w = DynTensor::Float(
+        Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], Shape::new(vec![4, 3]), &cpu)
+            .unwrap(),
+    );
+    let bias = DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(vec![10.0, 20.0, 30.0, 40.0], Shape::new(vec![4]), &cpu).unwrap());
+    let outputs = executor.run(&[x, w, bias]).unwrap();
+
+    let values = match &*outputs[0].as_float().unwrap().storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => panic!("unexpected float storage"),
+    };
+    assert_eq!(values, vec![11.0, 22.0, 33.0, 46.0, 14.0, 25.0, 36.0, 55.0]);
+}
+
 #[derive(Module)]
 struct SimpleNN<Dev: Device> {
     add_param: luma_nn::Parameter<Dev>,
@@ -201,17 +247,138 @@ impl<Dev: Device> ModuleForward<Dev> for SimpleNN<Dev> {
 }
 
 #[test]
-fn binary_nn() {
+fn simple_nn_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
     let cpu = Cpu::default();
     let net = SimpleNN::new(&cpu).expect("new simple nn");
     let x = Tensor::randn(0.0, 1.0, (5, 4), (&cpu, FloatDType::F32)).expect("new x");
-    let y1 = net.forward(&x).expect("net forward");
+    let expected = net.forward(&x).expect("net forward").to_vec().unwrap();
 
     let graph = crate::trace(&net, &x).expect("trace model");
     let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().expect("read graph"), &cpu).expect("compile graph");
-    let dyn_x = DynTensor::Float(x);
-    let y2 = exe.run(&[dyn_x]).expect("run").first().expect("get 0").as_float().expect("as float").clone();
+    let outputs = exe.run(&[DynTensor::Float(x)]).expect("run");
+    assert_eq!(outputs.len(), 1);
+    assert_close(&expected, &outputs[0].as_float().expect("as float").to_vec().unwrap());
+}
 
-    println!("{}", y1);
-    println!("{}", y2);
+#[test]
+fn linear_model_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let linear = Linear::<Cpu>::new(3, 4, true, &cpu).unwrap();
+    let x = Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap();
+    let expected = linear.forward(&x).unwrap().to_vec().unwrap();
+
+    let graph = crate::trace(&linear, &x).unwrap();
+    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
+
+    assert_eq!(outputs.len(), 1);
+    assert_close(&expected, &outputs[0].as_float().unwrap().to_vec().unwrap());
+}
+
+#[test]
+fn batched_linear_model_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let linear = Linear::<Cpu>::new(3, 4, true, &cpu).unwrap();
+    let x = Tensor::<Cpu, Float>::from_vec_f32(
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
+        Shape::new(vec![2, 2, 3]),
+        &cpu,
+    )
+    .unwrap();
+    let expected = linear.forward(&x).unwrap().to_vec().unwrap();
+
+    let graph = crate::trace(&linear, &x).unwrap();
+    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
+
+    assert_eq!(outputs.len(), 1);
+    assert_close(&expected, &outputs[0].as_float().unwrap().to_vec().unwrap());
+}
+
+#[derive(Module)]
+struct TwoLayerMlp<D: Device> {
+    l1: Linear<D>,
+    l2: Linear<D>,
+}
+
+impl<D: Device> ModuleForward<D> for TwoLayerMlp<D> {
+    type Input = Tensor<D, Float>;
+    type Output = Tensor<D, Float>;
+
+    fn forward(&self, input: &Self::Input) -> NnResult<Self::Output> {
+        let hidden = self.l1.forward(input)?;
+        self.l2.forward(&hidden)
+    }
+}
+
+#[test]
+fn two_layer_mlp_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let mlp = TwoLayerMlp { l1: Linear::new(3, 5, true, &cpu).unwrap(), l2: Linear::new(5, 2, false, &cpu).unwrap() };
+    let x1 = Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, -2.0, 3.0, 4.0, 5.0, -6.0], Shape::new(vec![2, 3]), &cpu).unwrap();
+    let x2 = Tensor::<Cpu, Float>::from_vec_f32(vec![-1.0, 0.5, 2.0, 3.0, -4.0, 0.0], Shape::new(vec![2, 3]), &cpu).unwrap();
+
+    let graph = crate::trace(&mlp, &x1).unwrap();
+    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+
+    for x in [x1, x2] {
+        let expected = mlp.forward(&x).unwrap().to_vec().unwrap();
+        let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
+        assert_eq!(outputs.len(), 1);
+        assert_close(&expected, &outputs[0].as_float().unwrap().to_vec().unwrap());
+    }
+}
+
+#[derive(Module)]
+struct LinearReduce<D: Device> {
+    fc: Linear<D>,
+}
+
+impl<D: Device> ModuleForward<D> for LinearReduce<D> {
+    type Input = Tensor<D, Float>;
+    type Output = Tensor<D, Float>;
+
+    fn forward(&self, input: &Self::Input) -> NnResult<Self::Output> {
+        Ok(self.fc.forward(input)?.sum(1usize)?)
+    }
+}
+
+#[test]
+fn linear_reduce_model_matches_forward() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler available");
+        return;
+    }
+
+    let cpu = Cpu::default();
+    let model = LinearReduce { fc: Linear::new(3, 4, true, &cpu).unwrap() };
+    let x = Tensor::<Cpu, Float>::from_vec_f32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Shape::new(vec![2, 3]), &cpu).unwrap();
+    let expected = model.forward(&x).unwrap().to_vec().unwrap();
+
+    let graph = crate::trace(&model, &x).unwrap();
+    let mut exe = TvmGraphBackend::<CKernelBackend>::compile(&graph.lock().unwrap(), &cpu).unwrap();
+    let outputs = exe.run(&[DynTensor::Float(x)]).unwrap();
+
+    assert_eq!(outputs.len(), 1);
+    assert_close(&expected, &outputs[0].as_float().unwrap().to_vec().unwrap());
 }

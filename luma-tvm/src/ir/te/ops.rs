@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
+use crate::ir::tir::Var;
 use crate::ir::{BinaryOp, CmpOp, DataType, UnaryOp};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
@@ -99,6 +100,139 @@ pub fn reduce(a: &Tensor, kind: ReduceKind, axis: usize, keepdim: bool) -> Resul
 
         Expr::Reduce { kind, value: Box::new(a.at(indices)), axis: reduce.clone() }
     })
+}
+
+/// Reshape preserving row-major element order.
+pub fn reshape(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
+    let out_shape = shape.into();
+    let in_numel = a.shape().iter().product::<usize>();
+    let out_numel = out_shape.iter().product::<usize>();
+    if in_numel != out_numel {
+        return Err(te::Error::Unsupported(format!("reshape cannot change element count: {:?} -> {:?}", a.shape(), out_shape)));
+    }
+
+    let map_shape = out_shape.clone();
+    copy(a, out_shape, "reshape", |out_axes| {
+        let mut flat = Expr::from(0usize);
+        let mut stride = 1usize;
+        for axis in (0..out_axes.len()).rev() {
+            flat = flat + Expr::from(&out_axes[axis]) * Expr::from(stride);
+            stride *= map_shape[axis];
+        }
+
+        let mut remaining = flat;
+        let mut indices = vec![Expr::from(0usize); a.shape().len()];
+        for axis in (0..a.shape().len()).rev() {
+            let dim = a.shape()[axis];
+            indices[axis] = te::floormod(remaining.clone(), dim);
+            remaining = te::floordiv(remaining, dim);
+        }
+        indices
+    })
+}
+
+/// Swap two axes.
+pub fn transpose(a: &Tensor, d1: usize, d2: usize) -> Result<Tensor> {
+    let rank = a.shape().len();
+    if d1 >= rank || d2 >= rank {
+        return Err(te::Error::Unsupported(format!("transpose axes {d1}, {d2} out of range for rank {rank}")));
+    }
+    let mut out_shape = a.shape().to_vec();
+    out_shape.swap(d1, d2);
+    copy(a, out_shape, "transpose", |out_axes| {
+        let mut indices: Vec<Expr> = out_axes.iter().map(Expr::from).collect();
+        indices.swap(d1, d2);
+        indices
+    })
+}
+
+/// Permute all axes.
+pub fn permute(a: &Tensor, dims: &[usize]) -> Result<Tensor> {
+    let rank = a.shape().len();
+    let mut seen = vec![false; rank];
+    if dims.len() != rank || dims.iter().any(|&dim| dim >= rank || std::mem::replace(&mut seen[dim], true)) {
+        return Err(te::Error::Unsupported(format!("invalid permute {dims:?} for rank {rank}")));
+    }
+
+    let out_shape: Vec<usize> = dims.iter().map(|&dim| a.shape()[dim]).collect();
+    let mut out_pos = vec![0usize; rank];
+    for (out_axis, &in_axis) in dims.iter().enumerate() {
+        out_pos[in_axis] = out_axis;
+    }
+
+    copy(a, out_shape, "permute", |out_axes| out_pos.iter().map(|&pos| Expr::from(&out_axes[pos])).collect())
+}
+
+/// Broadcast a tensor to `shape`, right-aligning dimensions.
+pub fn broadcast(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
+    let out_shape = shape.into();
+    let in_shape = a.shape();
+    if out_shape.len() < in_shape.len() {
+        return Err(te::Error::Unsupported(format!("cannot broadcast {:?} to {:?}", in_shape, out_shape)));
+    }
+
+    let offset = out_shape.len() - in_shape.len();
+    for (i, &dim) in in_shape.iter().enumerate() {
+        let out_dim = out_shape[offset + i];
+        if dim != 1 && dim != out_dim {
+            return Err(te::Error::Unsupported(format!("cannot broadcast {:?} to {:?}", in_shape, out_shape)));
+        }
+    }
+
+    copy(a, out_shape, "broadcast", |out_axes| {
+        in_shape
+            .iter()
+            .enumerate()
+            .map(|(i, &dim)| if dim == 1 { Expr::from(0usize) } else { Expr::from(&out_axes[offset + i]) })
+            .collect()
+    })
+}
+
+/// Remove a size-one dimension.
+pub fn squeeze(a: &Tensor, dim: usize) -> Result<Tensor> {
+    let in_shape = a.shape();
+    if dim >= in_shape.len() || in_shape[dim] != 1 {
+        return Err(te::Error::Unsupported(format!("cannot squeeze dim {dim} of {:?}", in_shape)));
+    }
+    let mut out_shape = in_shape.to_vec();
+    out_shape.remove(dim);
+
+    copy(a, out_shape, "squeeze", |out_axes| {
+        let mut indices = Vec::with_capacity(in_shape.len());
+        for axis in 0..in_shape.len() {
+            if axis == dim {
+                indices.push(Expr::from(0usize));
+            } else if axis < dim {
+                indices.push(Expr::from(&out_axes[axis]));
+            } else {
+                indices.push(Expr::from(&out_axes[axis - 1]));
+            }
+        }
+        indices
+    })
+}
+
+/// Insert a size-one dimension.
+pub fn unsqueeze(a: &Tensor, dim: usize) -> Result<Tensor> {
+    let in_shape = a.shape();
+    if dim > in_shape.len() {
+        return Err(te::Error::Unsupported(format!("cannot unsqueeze dim {dim} of {:?}", in_shape)));
+    }
+    let mut out_shape = in_shape.to_vec();
+    out_shape.insert(dim, 1);
+
+    copy(a, out_shape, "unsqueeze", |out_axes| {
+        (0..in_shape.len())
+            .map(|axis| if axis < dim { Expr::from(&out_axes[axis]) } else { Expr::from(&out_axes[axis + 1]) })
+            .collect()
+    })
+}
+
+fn copy<F>(a: &Tensor, out_shape: Vec<usize>, name: &str, map: F) -> Result<Tensor>
+where
+    F: FnOnce(&[Var]) -> Vec<Expr>,
+{
+    te::compute(out_shape, unique_name(name), |out_axes| a.at(map(out_axes)))
 }
 
 /// Elementwise binary op over two tensors of the same shape.
@@ -246,5 +380,20 @@ mod tests {
         let c = matmul(&a, &b).unwrap();
         assert_eq!(c.shape(), &[2, 3, 5]);
         assert_eq!(c.dtype().unwrap(), DataType::Float32);
+    }
+
+    #[test]
+    fn view_ops_build_tensors() {
+        let a = te::placeholder([2, 3], DataType::Float32, unique_name("a")).unwrap();
+        assert_eq!(reshape(&a, [3, 2]).unwrap().shape(), &[3, 2]);
+        assert_eq!(transpose(&a, 0, 1).unwrap().shape(), &[3, 2]);
+        assert_eq!(permute(&a, &[1, 0]).unwrap().shape(), &[3, 2]);
+
+        let bias = te::placeholder([3], DataType::Float32, unique_name("bias")).unwrap();
+        assert_eq!(broadcast(&bias, [2, 3]).unwrap().shape(), &[2, 3]);
+        assert_eq!(unsqueeze(&bias, 0).unwrap().shape(), &[1, 3]);
+
+        let singleton = te::placeholder([1, 3], DataType::Float32, unique_name("singleton")).unwrap();
+        assert_eq!(squeeze(&singleton, 0).unwrap().shape(), &[3]);
     }
 }
