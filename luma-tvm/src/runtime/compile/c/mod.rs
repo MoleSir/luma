@@ -14,7 +14,6 @@ use std::sync::{RwLockReadGuard, RwLockWriteGuard};
 
 /// C JIT backend targeting luma's CPU device.
 pub struct CCompileBackend {
-    device: Cpu,
     kernel: CompiledKernel,
 }
 
@@ -42,7 +41,7 @@ pub struct CCompileOptions {
 }
 
 impl CCompileBackend {
-    pub fn compile_with(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
+    pub fn compile_with(func: &Function, _device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
         for param in &func.params {
             match &param.kind {
                 ParamKind::Scalar(var) => {
@@ -58,11 +57,7 @@ impl CCompileBackend {
         }
 
         let kernel = CompiledKernel::compile(func, options)?;
-        Ok(Self { device: device.clone(), kernel })
-    }
-
-    pub fn device(&self) -> &Cpu {
-        &self.device
+        Ok(Self { kernel })
     }
 
     pub fn kernel(&self) -> &CompiledKernel {
@@ -114,6 +109,29 @@ impl CCompileBackend {
         unsafe { self.kernel.invoke_raw(&mut c_args)? };
 
         Ok(())
+    }
+}
+
+impl CompileBackend for CCompileBackend {
+    type Dev = Cpu;
+    type Options = CCompileOptions;
+    type Error = CCompileError;
+
+    fn compile(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
+        Self::compile_with(func, device, options)
+    }
+
+    fn execute(&self, args: &[DynTensor<Cpu>]) -> CCompileResult<()> {
+        self.execute_impl(args)
+    }
+}
+
+fn data_to_dtype(dtype: DataType) -> CCompileResult<luma_tensor::DType> {
+    match dtype {
+        DataType::Float32 => Ok(luma_tensor::DType::F32),
+        DataType::Int32 => Ok(luma_tensor::DType::I32),
+        DataType::Bool => Ok(luma_tensor::DType::Bool),
+        other => Err(CCompileError::UnsupportedDtype(other)),
     }
 }
 
@@ -197,28 +215,5 @@ fn prepare_argument<'a>(tensor: &'a DynTensor<Cpu>, writable: bool) -> CCompileR
                 Ok(PreparedArgument::BoolRead { _guard: guard, pointer })
             }
         }
-    }
-}
-
-impl CompileBackend for CCompileBackend {
-    type Dev = Cpu;
-    type Options = CCompileOptions;
-    type Error = CCompileError;
-
-    fn compile(func: &Function, device: &Cpu, options: &CCompileOptions) -> CCompileResult<Self> {
-        Self::compile_with(func, device, options)
-    }
-
-    fn execute(&self, args: &[DynTensor<Cpu>]) -> CCompileResult<()> {
-        self.execute_impl(args)
-    }
-}
-
-fn data_to_dtype(dtype: DataType) -> CCompileResult<luma_tensor::DType> {
-    match dtype {
-        DataType::Float32 => Ok(luma_tensor::DType::F32),
-        DataType::Int32 => Ok(luma_tensor::DType::I32),
-        DataType::Bool => Ok(luma_tensor::DType::Bool),
-        other => Err(CCompileError::UnsupportedDtype(other)),
     }
 }
