@@ -31,6 +31,12 @@ pub enum RuntimeError {
     #[error("value {0} is not defined")]
     UnknownValue(relax::ValueId),
 
+    #[error("register {0} is not initialized")]
+    UninitializedRegister(usize),
+
+    #[error("invalid bytecode: {0}")]
+    InvalidBytecode(String),
+
     #[error("call_tir argument {0} is not a tensor")]
     ArgumentNotTensor(usize),
 

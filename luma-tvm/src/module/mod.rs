@@ -1,7 +1,8 @@
 mod error;
 mod validate;
 use crate::{
-    ir::{relax, tir}, runtime::{CompiledKernel, RuntimeResult, VMExecutable},
+    ir::{relax, tir},
+    runtime::{CompiledKernel, RuntimeResult, VMExecutable},
 };
 pub use error::{ModuleError, ModuleResult};
 
@@ -30,7 +31,11 @@ impl Module {
         Self::default()
     }
 
-    pub fn compile<C: CompiledKernel>(self, options: &C::Options) -> RuntimeResult<VMExecutable<C>> {
+    /// Compile this module into a self-contained executable.
+    ///
+    /// The module is borrowed, so it remains available for inspection or
+    /// compiling for another backend.
+    pub fn compile<C: CompiledKernel>(&self, options: &C::Options) -> RuntimeResult<VMExecutable<C>> {
         VMExecutable::<C>::compile(self, options)
     }
 

@@ -33,7 +33,7 @@ impl<B: CompiledKernel> GraphBackend for TvmGraphBackend<B> {
         }
 
         // 将 module 编译为可执行代码
-        let module_runtime = ModuleRuntime::compile(module, &Default::default())?;
+        let module_runtime = ModuleRuntime::compile(&module, &Default::default())?;
         Ok(Self { module_runtime, constants, input_count: graph.inputs.len() })
     }
 

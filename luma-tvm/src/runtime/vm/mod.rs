@@ -1,13 +1,13 @@
-
-
-use crate::{
-    ir::{DType, relax, tir},
-    module::FuncBody,
-    runtime::{CompiledKernel, VMExecutable, RuntimeError, RuntimeResult},
+mod bytecode;
+use super::{
+    CompiledKernel, RuntimeError, RuntimeResult, VMExecutable,
+    compile::{Entry, TirEntry, TirParam},
 };
+use crate::ir::{DType, relax};
+pub use bytecode::*;
 use luma_tensor::{Device, DynTensor, Shape};
-use std::collections::HashMap;
 
+/// Executes a compiled [`VMExecutable`] on a device.
 pub struct VirtualMachine<'a, B: CompiledKernel> {
     pub execute: &'a VMExecutable<B>,
     pub device: B::Dev,
@@ -24,53 +24,59 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
     }
 
     pub fn run(&self, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        let entry = self.execute.module.entry().ok_or(RuntimeError::NoEntry)?;
-        self.run_entry(entry, inputs)
+        let entry = self.execute.entry().to_string();
+        self.run_entry(&entry, inputs)
     }
 
     pub fn run_entry(&self, entry: &str, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        let module_func = self.execute.module.get(entry).ok_or_else(|| RuntimeError::UnknownFunction(entry.to_string()))?;
-
-        match &module_func.body {
-            FuncBody::Tir(func) => {
-                // TIR parameters are the complete call ABI: the VM allocates
-                // output buffers and passes inputs followed by outputs.
-                self.execute_tir_entry(entry, func, inputs)
-            }
-            FuncBody::Relax(func) => {
-                // 执行 relax，进入虚拟机
-                let value = self.call_function(func, inputs)?;
-                Ok(flatten(value))
+        match self.execute.entries.get(entry).ok_or_else(|| RuntimeError::UnknownFunction(entry.to_string()))? {
+            Entry::Tir(tir_entry) => self.execute_tir_entry(entry, tir_entry, inputs),
+            Entry::Relax(index) => {
+                let func = self
+                    .execute
+                    .functions
+                    .get(*index)
+                    .ok_or_else(|| RuntimeError::InvalidBytecode(format!("unknown Relax function {index}")))?;
+                let args = self.entry_args(func, inputs)?;
+                Ok(flatten(self.execute_function(*index, args)?))
             }
         }
     }
 
-    fn execute_tir_entry(&self, entry: &str, func: &tir::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        let expected_inputs = func.params.iter().filter(|param| param.is_input()).count();
+    fn execute_tir_entry(&self, entry: &str, tir_entry: &TirEntry, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
+        let expected_inputs = tir_entry.params.iter().filter(|param| matches!(param, TirParam::Input(_))).count();
         if inputs.len() != expected_inputs {
             return Err(RuntimeError::InputCount { expected: expected_inputs, got: inputs.len() });
         }
 
-        let kernel = self.execute.kernels.get(entry).ok_or_else(|| RuntimeError::MissingKernel(entry.to_string()))?;
+        let kernel = self.execute.kernels.get(tir_entry.kernel).ok_or_else(|| RuntimeError::MissingKernel(entry.to_string()))?;
         let mut input_iter = inputs.iter();
+        let mut input_index = 0;
         let mut outputs = Vec::new();
-        let mut args = Vec::with_capacity(func.params.len());
+        let mut args = Vec::with_capacity(tir_entry.params.len());
 
-        for param in &func.params {
-            match &param.kind {
-                tir::ParamKind::Input(_) => {
+        for param in &tir_entry.params {
+            match param {
+                TirParam::Input(expected) => {
                     let input = input_iter.next().expect("input count checked");
+                    if !dtype_matches(expected.dtype, input.dtype()) || input.dims() != expected.shape.dims() {
+                        return Err(RuntimeError::InputType {
+                            index: input_index,
+                            expected: relax::ValueType::Tensor(expected.clone()),
+                            got: format!("{:?} {:?}", input.dtype(), input.dims()),
+                        });
+                    }
+                    input_index += 1;
                     args.push(input.clone());
                 }
-                tir::ParamKind::Output(buffer) => {
-                    let output = allocate_tensor(buffer.ty.dtype, &buffer.ty.shape, &self.device)?;
+                TirParam::Output(ty) => {
+                    let output = allocate_tensor(ty.dtype, &ty.shape, &self.device)?;
                     outputs.push(output.clone());
                     args.push(output);
                 }
-                tir::ParamKind::Scalar(var) => {
+                TirParam::Scalar { name, vtype } => {
                     return Err(RuntimeError::Unsupported(format!(
-                        "scalar TIR parameter `{}` is not supported by the tensor ABI",
-                        var.name
+                        "scalar TIR parameter `{name}` ({vtype:?}) is not supported by the tensor ABI"
                     )));
                 }
             }
@@ -80,129 +86,98 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
         Ok(outputs)
     }
 
-    fn call_function(&self, func: &relax::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
+    fn entry_args(&self, func: &BytecodeFunction, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<RuntimeValue<B::Dev>>> {
         if inputs.len() != func.params.len() {
             return Err(RuntimeError::InputCount { expected: func.params.len(), got: inputs.len() });
         }
 
-        let mut args = Vec::with_capacity(inputs.len());
-        for (index, (param, input)) in func.params.iter().zip(inputs).enumerate() {
-            match &param.ty {
-                // 当前仅支持 Tensor 输入参数，检查输入 arg 的 shape 和 dtype
+        inputs
+            .iter()
+            .enumerate()
+            .map(|(index, input)| match &func.params[index] {
                 relax::ValueType::Tensor(expected) => {
                     if !dtype_matches(expected.dtype, input.dtype()) || input.dims() != expected.shape.dims() {
                         return Err(RuntimeError::InputType {
                             index,
-                            expected: param.ty.clone(),
+                            expected: func.params[index].clone(),
                             got: format!("{:?} {:?}", input.dtype(), input.dims()),
                         });
                     }
+                    Ok(RuntimeValue::Tensor(input.clone()))
                 }
-                other => {
-                    return Err(RuntimeError::Unsupported(format!("non-tensor Relax parameter `{}`: {other:?}", param.name)));
-                }
-            }
-            args.push(RuntimeValue::Tensor(input.clone()));
-        }
-
-        self.eval_function(func, &args)
+                other => Err(RuntimeError::Unsupported(format!("non-tensor Relax parameter in `{}`: {other:?}", func.name))),
+            })
+            .collect()
     }
 
-    /// Execute a Relax function with already-evaluated arguments.
-    ///
-    /// Each call gets its own environment: parameter values are bound to the
-    /// argument values, then bindings execute in order. `Call` recursion goes
-    /// through this method rather than sharing the caller's environment, so a
-    /// callee cannot observe or overwrite caller-local SSA values.
-    fn eval_function(&self, func: &relax::Function, args: &[RuntimeValue<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
+    fn execute_function(&self, index: FunctionIndex, args: Vec<RuntimeValue<B::Dev>>) -> RuntimeResult<RuntimeValue<B::Dev>> {
+        let func = self
+            .execute
+            .functions
+            .get(index)
+            .ok_or_else(|| RuntimeError::InvalidBytecode(format!("unknown Relax function {index}")))?;
         if args.len() != func.params.len() {
             return Err(RuntimeError::InputCount { expected: func.params.len(), got: args.len() });
         }
 
-        let mut env = HashMap::with_capacity(func.params.len() + func.bindings.len());
-        for (param, value) in func.params.iter().zip(args) {
-            env.insert(param.id, value.clone());
+        let mut registers: Vec<Option<RuntimeValue<B::Dev>>> = (0..func.register_count).map(|_| None).collect();
+        for (register, value) in args.into_iter().enumerate() {
+            write_register(&mut registers, register, value)?;
         }
 
-        for binding in &func.bindings {
-            // 每个 binding 形如 `xx = expr`；求值 expr 后把它绑定到 dst。
-            let value = self.eval_expr(&binding.expr, &mut env)?;
-            env.insert(binding.dst.id, value);
-        }
-
-        self.eval_expr(&func.ret, &mut env)
-    }
-
-    fn eval_expr(
-        &self,
-        expr: &relax::Expr,
-        env: &mut HashMap<relax::ValueId, RuntimeValue<B::Dev>>,
-    ) -> RuntimeResult<RuntimeValue<B::Dev>> {
-        match expr {
-            // 对 value，直接到 env 去查询，如果图是合理的，是可以查询得到的！
-            relax::Expr::Value(id) => env.get(id).cloned().ok_or(RuntimeError::UnknownValue(*id)),
-            // 如果是调用 tir 函数，查询得到编译好的 kernel 调用
-            relax::Expr::CallTir { callee, args, out } => {
-                let kernel = self.execute.kernels.get(callee).ok_or_else(|| RuntimeError::MissingKernel(callee.clone()))?;
-
-                // 遍历 tir 函数的执行输入 args，对 arg 求值（只能支持得到 tensor），收集到 inputs 中
-                let mut call_args = Vec::with_capacity(args.len() + out.len());
-                for (index, arg) in args.iter().enumerate() {
-                    match self.eval_expr(arg, env)? {
-                        RuntimeValue::Tensor(tensor) => call_args.push(tensor),
-                        RuntimeValue::Tuple(_) => return Err(RuntimeError::ArgumentNotTensor(index)),
+        for instruction in &func.instructions {
+            match instruction {
+                Instruction::CallTir { kernel, args, dst, out } => {
+                    let mut call_args = Vec::with_capacity(args.len() + out.len());
+                    for (arg_index, register) in args.iter().enumerate() {
+                        match read_register(&registers, *register)? {
+                            RuntimeValue::Tensor(tensor) => call_args.push(tensor),
+                            RuntimeValue::Tuple(_) => return Err(RuntimeError::ArgumentNotTensor(arg_index)),
+                        }
                     }
-                }
 
-                // Allocate the call_tir outputs on the VM side; the low-level
-                // kernel receives the complete argument list and writes into
-                // these buffers.
-                let mut outputs = Vec::with_capacity(out.len());
-                for output_ty in out {
-                    let output = allocate_tensor(output_ty.dtype, &output_ty.shape, &self.device)?;
-                    outputs.push(output.clone());
-                    call_args.push(output);
-                }
-
-                kernel.run(&call_args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
-
-                // 根据输出 Tensor 数量，封装到 RuntimeValue 中
-                if outputs.len() == 1 {
-                    Ok(RuntimeValue::Tensor(outputs.pop().expect("one output")))
-                } else {
-                    Ok(RuntimeValue::Tuple(outputs.into_iter().map(RuntimeValue::Tensor).collect()))
-                }
-            }
-            relax::Expr::Call { callee, args } => {
-                let func = self.execute.module.get(callee).ok_or_else(|| RuntimeError::UnknownFunction(callee.clone()))?;
-                let func_body = match &func.body {
-                    FuncBody::Relax(func) => func,
-                    FuncBody::Tir(_) => {
-                        return Err(RuntimeError::Unsupported(format!("relax call to TIR function `{}`", func.name)));
+                    let mut outputs = Vec::with_capacity(out.len());
+                    for output_ty in out {
+                        let output = allocate_tensor(output_ty.dtype, &output_ty.shape, &self.device)?;
+                        outputs.push(output.clone());
+                        call_args.push(output);
                     }
-                };
 
-                let mut arg_vals = Vec::with_capacity(args.len());
-                for arg in args {
-                    arg_vals.push(self.eval_expr(arg, env)?);
+                    let kernel =
+                        self.execute.kernels.get(*kernel).ok_or_else(|| RuntimeError::MissingKernel(format!("kernel[{kernel}]")))?;
+                    kernel.run(&call_args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+
+                    let value = match outputs.len() {
+                        0 => {
+                            return Err(RuntimeError::InvalidBytecode(format!("call_tir in `{}` has no outputs", func.name)));
+                        }
+                        1 => RuntimeValue::Tensor(outputs.pop().expect("one output")),
+                        _ => RuntimeValue::Tuple(outputs.into_iter().map(RuntimeValue::Tensor).collect()),
+                    };
+                    write_register(&mut registers, *dst, value)?;
                 }
-                self.eval_function(func_body, &arg_vals)
+                Instruction::Call { function, args, dst } => {
+                    let args = args.iter().map(|register| read_register(&registers, *register)).collect::<RuntimeResult<Vec<_>>>()?;
+                    let value = self.execute_function(*function, args)?;
+                    write_register(&mut registers, *dst, value)?;
+                }
+                Instruction::Tuple { dst, fields } => {
+                    let values = fields.iter().map(|register| read_register(&registers, *register)).collect::<RuntimeResult<Vec<_>>>()?;
+                    write_register(&mut registers, *dst, RuntimeValue::Tuple(values))?;
+                }
+                Instruction::TupleGetItem { dst, tuple, index } => match read_register(&registers, *tuple)? {
+                    RuntimeValue::Tuple(values) => {
+                        let len = values.len();
+                        let value = values.into_iter().nth(*index).ok_or(RuntimeError::TupleIndexOutOfRange { index: *index, len })?;
+                        write_register(&mut registers, *dst, value)?;
+                    }
+                    RuntimeValue::Tensor(_) => return Err(RuntimeError::NotATuple),
+                },
+                Instruction::Ret(register) => return read_register(&registers, *register),
             }
-            relax::Expr::Tuple(values) => {
-                let mut tuple = Vec::with_capacity(values.len());
-                for value in values {
-                    tuple.push(self.eval_expr(value, env)?);
-                }
-                Ok(RuntimeValue::Tuple(tuple))
-            }
-            relax::Expr::TupleGetItem { tuple, index } => match self.eval_expr(tuple, env)? {
-                RuntimeValue::Tuple(values) => {
-                    let len = values.len();
-                    values.into_iter().nth(*index).ok_or(RuntimeError::TupleIndexOutOfRange { index: *index, len })
-                }
-                RuntimeValue::Tensor(_) => Err(RuntimeError::NotATuple),
-            },
         }
+
+        Err(RuntimeError::InvalidBytecode(format!("function `{}` did not return", func.name)))
     }
 }
 
@@ -213,6 +188,16 @@ impl<D: Device> Clone for RuntimeValue<D> {
             RuntimeValue::Tuple(values) => RuntimeValue::Tuple(values.clone()),
         }
     }
+}
+
+fn read_register<D: Device>(registers: &[Option<RuntimeValue<D>>], register: Register) -> RuntimeResult<RuntimeValue<D>> {
+    registers.get(register).cloned().flatten().ok_or(RuntimeError::UninitializedRegister(register))
+}
+
+fn write_register<D: Device>(registers: &mut [Option<RuntimeValue<D>>], register: Register, value: RuntimeValue<D>) -> RuntimeResult<()> {
+    let slot = registers.get_mut(register).ok_or_else(|| RuntimeError::InvalidBytecode(format!("register {register} out of range")))?;
+    *slot = Some(value);
+    Ok(())
 }
 
 fn flatten<D: Device>(value: RuntimeValue<D>) -> Vec<DynTensor<D>> {

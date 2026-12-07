@@ -13,7 +13,7 @@ pub struct ModuleRuntime<C: CompiledKernel> {
 }
 
 impl<C: CompiledKernel> ModuleRuntime<C> {
-    pub fn compile(module: Module, options: &C::Options) -> RuntimeResult<Self> {
+    pub fn compile(module: &Module, options: &C::Options) -> RuntimeResult<Self> {
         let execute = VMExecutable::compile(module, options)?;
         Ok(Self { execute })
     }
