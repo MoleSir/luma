@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::validate::call_tir_value_type;
 use super::{Binding, Error, Expr, Function, Result, Value, ValueId, ValueType};
-use crate::ir::{AttrValue, FuncId, TensorType};
+use crate::ir::{AttrValue, DataType, FuncId, TensorType};
 
 /// Builder for a Relax [`Function`].
 ///
@@ -42,11 +42,16 @@ impl FuncBuilder {
     }
 
     /// Declare a function parameter.
-    pub fn param(&mut self, name: impl Into<String>, ty: ValueType) -> Value {
-        let value = Value::new(name, ty);
+    pub fn param(&mut self, name: impl Into<String>, ty: impl Into<ValueType>) -> Value {
+        let value = Value::new(name, ty.into());
         self.params.push(value.clone());
         self.defined.insert(value.id, value.ty.clone());
         value
+    }
+
+    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl Into<Vec<usize>>, dtype: DataType) -> Value {
+        let typ = ValueType::Tensor(TensorType::new(shape, dtype));
+        self.param(name, typ)
     }
 
     /// Call a TIR function by module reference.
