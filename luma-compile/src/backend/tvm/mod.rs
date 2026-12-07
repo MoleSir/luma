@@ -33,11 +33,11 @@ impl<B: CompiledKernel> GraphBackend for TvmGraphBackend<B> {
         }
 
         // 将 module 编译为可执行代码
-        let module_runtime = ModuleRuntime::compile(module, device, &Default::default())?;
+        let module_runtime = ModuleRuntime::compile(module, &Default::default())?;
         Ok(Self { module_runtime, constants, input_count: graph.inputs.len() })
     }
 
-    fn run(&mut self, inputs: &[DynTensor<Self::Dev>]) -> Result<Vec<DynTensor<Self::Dev>>, Self::Err> {
+    fn run(&mut self, inputs: &[DynTensor<Self::Dev>], device: &Self::Dev) -> Result<Vec<DynTensor<Self::Dev>>, Self::Err> {
         if inputs.len() != self.input_count {
             return Err(TvmCompileError::InputCount { expected: self.input_count, got: inputs.len() });
         }
@@ -46,7 +46,7 @@ impl<B: CompiledKernel> GraphBackend for TvmGraphBackend<B> {
         let mut full_args = Vec::with_capacity(inputs.len() + self.constants.len());
         full_args.extend(inputs.iter().cloned());
         full_args.extend(self.constants.iter().cloned());
-        Ok(self.module_runtime.run(&full_args)?)
+        Ok(self.module_runtime.run(&full_args, device)?)
     }
 }
 

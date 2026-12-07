@@ -12,5 +12,5 @@ pub trait GraphBackend: Sized {
     type Err: std::error::Error;
 
     fn compile(graph: &Graph, device: &Self::Dev) -> Result<Self, Self::Err>;
-    fn run(&mut self, inputs: &[DynTensor<Self::Dev>]) -> Result<Vec<DynTensor<Self::Dev>>, Self::Err>;
+    fn run(&mut self, inputs: &[DynTensor<Self::Dev>], device: &Self::Dev) -> Result<Vec<DynTensor<Self::Dev>>, Self::Err>;
 }

@@ -521,7 +521,7 @@ impl<D: Device> super::GraphBackend for NativeGraphBackend<D> {
         NativeGraphBackend::compile(graph, device)
     }
 
-    fn run(&mut self, inputs: &[DynTensor<D>]) -> Result<Vec<DynTensor<D>>, Self::Err> {
+    fn run(&mut self, inputs: &[DynTensor<D>], _device: &D) -> Result<Vec<DynTensor<D>>, Self::Err> {
         NativeGraphBackend::run(self, inputs)
     }
 }
