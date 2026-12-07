@@ -13,13 +13,13 @@ use std::collections::HashMap;
 /// Implementations are device-specific: the C backend uses `Cpu`, while a
 /// future GPU backend would use its own device type. The trait is deliberately
 /// small — compilation produces `Self`, and `execute` runs one call.
-pub trait CompileBackend: Sized {
+pub trait CompiledKernel: Sized {
     type Dev: Device;
     type Options: Sized + Default;
     type Error: std::error::Error;
 
     /// Compile `func` for `device`. The backend instance is the compiled artifact.
-    fn compile(func: &tir::Function, device: &Self::Dev, options: &Self::Options) -> Result<Self, Self::Error>;
+    fn compile(func: &tir::Function, options: &Self::Options) -> Result<Self, Self::Error>;
 
     /// Execute one call with the complete TIR parameter list.
     ///
@@ -29,7 +29,7 @@ pub trait CompileBackend: Sized {
     fn execute(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error>;
 }
 
-pub struct Executable<B: CompileBackend> {
+pub struct Executable<B: CompiledKernel> {
     pub module: Module,
     pub kernels: HashMap<FuncId, B>,
     /// Device used to allocate runtime tensors (e.g. `CallTir` outputs) and to
@@ -37,7 +37,7 @@ pub struct Executable<B: CompileBackend> {
     pub device: B::Dev,
 }
 
-impl<B: CompileBackend> Executable<B> {
+impl<B: CompiledKernel> Executable<B> {
     pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
         module.validate()?;
 
@@ -45,7 +45,7 @@ impl<B: CompileBackend> Executable<B> {
         let mut kernels = HashMap::new();
         for module_func in module.functions() {
             if let FuncBody::Tir(func) = &module_func.body {
-                let kernel = B::compile(func, device, options).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+                let kernel = B::compile(func, options).map_err(|err| RuntimeError::Backend(err.to_string()))?;
                 kernels.insert(module_func.id, kernel);
             }
         }

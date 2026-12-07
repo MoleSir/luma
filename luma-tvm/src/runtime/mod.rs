@@ -8,11 +8,11 @@ pub use vm::*;
 
 use crate::{FuncId, Module};
 
-pub struct ModuleRuntime<B: CompileBackend> {
+pub struct ModuleRuntime<B: CompiledKernel> {
     execute: Executable<B>,
 }
 
-impl<B: CompileBackend> ModuleRuntime<B> {
+impl<B: CompiledKernel> ModuleRuntime<B> {
     pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
         let execute = Executable::compile(module, device, options)?;
         Ok(Self { execute })

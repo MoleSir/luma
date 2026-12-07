@@ -3,7 +3,7 @@ pub mod expr;
 pub mod stmt;
 pub mod var;
 pub use crate::ir::{AttrValue, BinaryOp, CmpOp, DataType, FloatDType, FloatUnaryOp, IntDType, TensorType, UnaryOp};
-use crate::{id::define_id, ir::tir, runtime::CompileBackend};
+use crate::{id::define_id, ir::tir, runtime::CompiledKernel};
 pub use expr::*;
 use std::collections::HashMap;
 
@@ -257,8 +257,8 @@ pub struct Function {
 }
 
 impl Function {
-    pub fn compile<B: CompileBackend>(&self, dev: &B::Dev) -> tir::Result<B> {
-        let exe = B::compile(self, dev, &Default::default()).map_err(|e| tir::Error::Compile(e.to_string()))?;
+    pub fn compile<B: CompiledKernel>(&self, options: &B::Options) -> tir::Result<B> {
+        let exe = B::compile(self, options).map_err(|e| tir::Error::Compile(e.to_string()))?;
         Ok(exe)
     }
 }

@@ -1,11 +1,10 @@
 mod common;
-
-use std::ffi::c_void;
-
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
 use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, grid};
-use luma_tvm::runtime::c::{CCompileError, CompiledKernel};
+use luma_tvm::runtime::CompiledKernel;
+use luma_tvm::runtime::c::{CCompileError, CCompiledKernel};
+use std::ffi::c_void;
 
 fn elementwise() -> Function {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
@@ -33,7 +32,7 @@ fn chain() -> Function {
 #[test]
 fn elementwise_add_runs() {
     require_cc!();
-    let kernel = CompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
     assert_eq!(kernel.params().len(), 3);
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
@@ -54,7 +53,7 @@ fn scheduled_elementwise_runs() {
     schedule.parallel(outer).unwrap();
     schedule.vectorize(inner).unwrap();
     let func = schedule.function().unwrap();
-    let kernel = CompiledKernel::compile(&func, &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
     let mut b = vec![5.0f32, 6.0, 7.0, 8.0];
@@ -67,7 +66,7 @@ fn scheduled_elementwise_runs() {
 #[test]
 fn matmul_runs() {
     require_cc!();
-    let kernel = CompiledKernel::compile(&matmul(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&matmul(), &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
     let mut b = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
@@ -85,7 +84,7 @@ fn multi_stage_materializes_with_heap_buffers() {
     assert!(generated.source.contains("calloc("), "{}", generated.source);
     assert!(generated.source.contains("free("), "{}", generated.source);
 
-    let kernel = CompiledKernel::compile(&func, &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     let mut a = vec![2.0f32, 3.0, 4.0, 5.0];
     let mut b = vec![1.0f32, 1.0, 1.0, 1.0];
     let mut out = vec![0.0f32; 4];
@@ -97,7 +96,7 @@ fn multi_stage_materializes_with_heap_buffers() {
 #[test]
 fn same_kernel_runs_twice_with_independent_outputs() {
     require_cc!();
-    let kernel = CompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
     let mut b = vec![1.0f32, 1.0, 1.0, 1.0];
@@ -117,7 +116,7 @@ fn same_kernel_runs_twice_with_independent_outputs() {
 #[test]
 fn invoke_raw_rejects_wrong_argument_count() {
     require_cc!();
-    let kernel = CompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
     let result = unsafe { kernel.invoke_raw(&mut []) };
     assert!(matches!(result, Err(CCompileError::ArgCount { expected: 3, got: 0 })));
 }
@@ -125,7 +124,7 @@ fn invoke_raw_rejects_wrong_argument_count() {
 #[test]
 fn invoke_raw_rejects_null_and_aliased_buffers() {
     require_cc!();
-    let kernel = CompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
     let mut out = vec![0.0f32; 4];
     let mut args = vec![std::ptr::null_mut(), std::ptr::null_mut(), out.as_mut_ptr() as *mut c_void];
@@ -142,7 +141,7 @@ fn zero_sized_buffers_are_allowed() {
     require_cc!();
     let a = te::placeholder(vec![0], DataType::Float32, "A").unwrap();
     let c = te::compute(vec![0], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
-    let kernel = CompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
     let mut args = vec![std::ptr::null_mut(), std::ptr::null_mut()];
     unsafe { kernel.invoke_raw(&mut args).unwrap() };
@@ -156,7 +155,7 @@ fn multiple_outputs_follow_param_order() {
     let c = builder.output_param("C", [4], DataType::Float32);
     let d = builder.output_param("D", [4], DataType::Float32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
-    let kernel = CompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
     let mut c = vec![0.0f32; 4];
@@ -174,7 +173,7 @@ fn scalar_params_are_passed_through_invoke_raw() {
     let a = builder.output_param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
-    let kernel = CompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
 
     let mut out = vec![0.0f32; 4];
     let mut n = 7i64;

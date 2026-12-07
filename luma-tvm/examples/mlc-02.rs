@@ -2,7 +2,7 @@ use luma_cpu::Cpu;
 use luma_tensor::{DynTensor, Float, FloatDType, Tensor};
 use luma_tvm::{
     ir::{DataType, tir},
-    runtime::{CompileBackend, c::CCompileBackend},
+    runtime::{CompiledKernel, c::CCompiledKernel},
 };
 use std::time::Instant;
 
@@ -14,13 +14,6 @@ fn main() {
 
 fn compile_and_run() -> anyhow::Result<()> {
     let cpu = Cpu::default();
-
-    let func1 = tir_matmul_relu()?;
-    let func2 = tir_schedule()?;
-
-    let exe1 = func1.compile::<CCompileBackend>(&cpu)?;
-    let exe2 = func2.compile::<CCompileBackend>(&cpu)?;
-
     let a = Tensor::<Cpu>::randn(0.0, 1.0, (128, 128), (&cpu, FloatDType::F32))?;
     let b = Tensor::<Cpu>::randn(0.0, 1.0, (128, 128), (&cpu, FloatDType::F32))?;
 
@@ -30,24 +23,30 @@ fn compile_and_run() -> anyhow::Result<()> {
     let out1 = DynTensor::Float(Tensor::<Cpu, Float>::zeros((128, 128), &cpu)?);
     let out2 = DynTensor::Float(Tensor::<Cpu, Float>::zeros((128, 128), &cpu)?);
 
-    exe1.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()])?;
-    exe2.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()])?;
+    // Origin function
+    let origin_func = tir_matmul_relu()?;
+    let origin_exec = origin_func.compile::<CCompiledKernel>(&Default::default())?;
+    eval_time("origin", || { origin_exec.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()]).unwrap(); });
+    println!("");
 
-    let c1 = out1.as_float().unwrap();
-    let c2 = out2.as_float().unwrap();
-    println!("{}", c1.allclose(c2, 1e-2, 1e-2)?);
+    // Schedule
+    for jfactor in [4, 8, 16, 32, 64] {
+        let func = tir_schedule(jfactor)?;
+        let exe = func.compile::<CCompiledKernel>(&Default::default())?;
+        exe.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()])?;
 
-    eval_time(|| {
-        exe1.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()]).unwrap();
-    });
-    eval_time(|| {
-        exe2.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()]).unwrap();
-    });
+        let c1 = out1.as_float().unwrap();
+        let c2 = out2.as_float().unwrap();
+        println!("{} 检查: {}", format!("jfactor {}", jfactor), c1.allclose(c2, 1e-2, 1e-2)?);
+
+        eval_time(format!("jfactor {}", jfactor), || { exe.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()]).unwrap(); });   
+        println!("");
+    }
 
     Ok(())
 }
 
-fn eval_time<F: FnMut() -> ()>(mut f: F) {
+fn eval_time<F: FnMut() -> ()>(name: impl Into<String>, mut f: F) {
     let start = Instant::now();
 
     for _ in 0..50 {
@@ -55,21 +54,20 @@ fn eval_time<F: FnMut() -> ()>(mut f: F) {
     }
 
     let duration = start.elapsed();
-    println!("耗时: {:?}", duration);
+    println!("{} 耗时: {:?}", name.into(), duration);
 }
 
 #[allow(unused)]
-fn tir_schedule() -> anyhow::Result<tir::Function> {
+fn tir_schedule(jfactor: usize) -> anyhow::Result<tir::Function> {
     let func = tir_matmul_relu()?;
     let mut sch = tir::Schedule::new(func)?;
     let block_y = sch.get_block("Y")?;
     let loops = sch.get_loops(&block_y)?;
     let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
-    let (j0, j1) = sch.split(j, 32)?;
+    let (j0, j1) = sch.split(j, jfactor)?;
     sch.reorder(&block_y, &[i.clone(), j0, k.clone(), j1])?;
     let func = sch.function()?;
-    print!("{}", func);
-
+    // print!("{}", func);
     Ok(func)
 }
 
@@ -146,6 +144,6 @@ fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
     });
 
     let function = builder.finish(tir::Stmt::Seq(vec![mm_body, relu_body]));
-    println!("{}", function);
+    // println!("{}", function);
     Ok(function)
 }

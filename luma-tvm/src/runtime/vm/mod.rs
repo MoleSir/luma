@@ -1,12 +1,12 @@
 use crate::{
     ir::{DataType, FuncId, relax, tir},
     module::FuncBody,
-    runtime::{CompileBackend, Executable, RuntimeError, RuntimeResult},
+    runtime::{CompiledKernel, Executable, RuntimeError, RuntimeResult},
 };
 use luma_tensor::dtype::{BoolDType, FloatDType, IntDType};
 use luma_tensor::{Bool, DType, Device, DynTensor, Float, Int, Shape, Tensor};
 use std::collections::HashMap;
-pub struct VirtualMachine<'a, B: CompileBackend> {
+pub struct VirtualMachine<'a, B: CompiledKernel> {
     pub execute: &'a Executable<B>,
 }
 enum RuntimeValue<D: Device> {
@@ -14,7 +14,7 @@ enum RuntimeValue<D: Device> {
     Tuple(Vec<RuntimeValue<D>>),
 }
 
-impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
+impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
     pub fn new(execute: &'a Executable<B>) -> Self {
         Self { execute }
     }

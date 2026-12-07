@@ -5,9 +5,9 @@ use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir;
 use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, Stmt};
-use luma_tvm::runtime::CompileBackend;
+use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::generate_c;
-use luma_tvm::runtime::c::{CCompileBackend, CCompileError, CCompileOptions, OpenMpPolicy};
+use luma_tvm::runtime::c::{CCompileError, CCompileOptions, CCompiledKernel, OpenMpPolicy};
 
 fn f32_tensor(values: Vec<f32>, shape: Vec<usize>, cpu: &Cpu) -> Tensor<Cpu, Float> {
     Tensor::<Cpu, Float>::from_vec_f32(values, Shape::new(shape), cpu).unwrap()
@@ -64,7 +64,7 @@ fn bool_output(shape: &[usize], cpu: &Cpu) -> DynTensor<Cpu> {
 
 /// The low-level backend receives the complete TIR parameter list. Tests
 /// allocate output tensors here, then pass inputs followed by outputs.
-fn run(backend: &CCompileBackend, inputs: Vec<DynTensor<Cpu>>, outputs: Vec<DynTensor<Cpu>>) -> Vec<DynTensor<Cpu>> {
+fn run(backend: &CCompiledKernel, inputs: Vec<DynTensor<Cpu>>, outputs: Vec<DynTensor<Cpu>>) -> Vec<DynTensor<Cpu>> {
     let mut args = inputs;
     args.extend(outputs.iter().cloned());
     backend.execute(&args).unwrap();
@@ -101,7 +101,7 @@ fn matmul_size(m: usize, k: usize, n: usize) -> Function {
 fn f32_elementwise() {
     require_cc!();
     let cpu = Cpu::default();
-    let backend = CCompileBackend::compile(&elementwise(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
 
@@ -114,7 +114,7 @@ fn f32_elementwise() {
 fn f32_matmul_matches_luma_cpu() {
     require_cc!();
     let cpu = Cpu::default();
-    let backend = CCompileBackend::compile(&matmul(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&matmul(), &Default::default()).unwrap();
 
     let lhs_values = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
     let rhs_values = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
@@ -135,7 +135,7 @@ fn auto_scheduled_matmul_matches_luma_cpu() {
     require_cc!();
     let cpu = Cpu::default();
     let func = tir::auto_schedule(matmul_size(64, 64, 64), &Default::default()).unwrap();
-    let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
 
     let lhs_values: Vec<f32> = (0..64 * 64).map(|index| ((index * 7 + 3) % 23) as f32 / 23.0).collect();
     let rhs_values: Vec<f32> = (0..64 * 64).map(|index| ((index * 11 + 5) % 29) as f32 / 29.0).collect();
@@ -162,7 +162,7 @@ fn i32_elementwise() {
     let a = te::placeholder(vec![4], DataType::Int32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Int32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
     let a = i32_tensor(vec![1, 2, 3, 4], vec![4], &cpu);
     let b = i32_tensor(vec![10, 20, 30, 40], vec![4], &cpu);
@@ -178,7 +178,7 @@ fn bool_input_and_output() {
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| te::select(condition.at([&axes[0]]), a.at([&axes[0]]), b.at([&axes[0]]))).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
     let mask = bool_tensor(vec![true, false, true, false], vec![4], &cpu);
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
@@ -189,7 +189,7 @@ fn bool_input_and_output() {
     let lhs = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let rhs = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let cmp = te::compute(vec![4], "C", |axes| te::lt(lhs.at([&axes[0]]), rhs.at([&axes[0]]))).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&cmp).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&cmp).unwrap(), &Default::default()).unwrap();
     let lhs = f32_tensor(vec![1.0, 5.0, 3.0, 7.0], vec![4], &cpu);
     let rhs = f32_tensor(vec![2.0, 4.0, 3.0, 8.0], vec![4], &cpu);
     let outputs = run(&backend, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![bool_output(&[4], &cpu)]);
@@ -203,7 +203,7 @@ fn non_contiguous_input_is_materialized() {
     let a = te::placeholder(vec![2, 2], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![2, 2], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![2, 2], "C", |axes| a.at([&axes[0], &axes[1]]) + b.at([&axes[0], &axes[1]])).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
     let base = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2], &cpu);
     let view = base.transpose(0, 1).unwrap();
@@ -249,7 +249,7 @@ fn function_alloc_buffer_runs() {
     let rust = luma_tvm::runtime::rust::generate_rust(&func).unwrap();
     assert!(rust.source.contains(": Vec<f32>"), "{}", rust.source);
 
-    let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let outputs = run(&backend, vec![DynTensor::Float(a)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![3.0, 5.0, 7.0, 9.0]);
@@ -268,7 +268,7 @@ fn multi_stage_chain() {
     assert!(generated.source.contains("calloc("), "{}", generated.source);
     assert!(generated.source.contains("free("), "{}", generated.source);
 
-    let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     let a = f32_tensor(vec![2.0, 3.0, 4.0, 5.0], vec![4], &cpu);
     let b = f32_tensor(vec![1.0, 1.0, 1.0, 1.0], vec![4], &cpu);
     let outputs = run(&backend, vec![DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
@@ -279,7 +279,7 @@ fn multi_stage_chain() {
 fn execute_repeatedly_with_different_inputs() {
     require_cc!();
     let cpu = Cpu::default();
-    let backend = CCompileBackend::compile(&elementwise(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![1.0, 1.0, 1.0, 1.0], vec![4], &cpu);
@@ -296,7 +296,7 @@ fn execute_repeatedly_with_different_inputs() {
 fn input_validation_errors() {
     require_cc!();
     let cpu = Cpu::default();
-    let backend = CCompileBackend::compile(&elementwise(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
     assert!(matches!(backend.execute(&[]), Err(CCompileError::ArgCount { expected: 3, got: 0 })));
 
@@ -321,13 +321,13 @@ fn zero_sized_and_rank_zero() {
 
     let a = te::placeholder(vec![0], DataType::Float32, "A").unwrap();
     let c = te::compute(vec![0], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
     let input = f32_tensor(vec![], vec![0], &cpu);
     let outputs = run(&backend, vec![DynTensor::Float(input)], vec![f32_output(&[0], &cpu)]);
     assert!(f32_values(&outputs[0]).is_empty());
 
     let c = te::compute(vec![], "C", |_axes| 42.0f32.into()).unwrap();
-    let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
     let outputs = run(&backend, vec![], vec![f32_output(&[], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![42.0]);
 }
@@ -335,22 +335,20 @@ fn zero_sized_and_rank_zero() {
 #[test]
 fn rejects_scalar_params_and_missing_outputs() {
     require_cc!();
-    let cpu = Cpu::default();
 
     let mut builder = FunctionBuilder::new("main");
     let a = builder.output_param("A", [4], DataType::Float32);
     let n = builder.scalar_param("n", DataType::Int32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.finish(body);
-    assert!(matches!(
-        CCompileBackend::compile(&func, &cpu, &Default::default()),
-        Err(CCompileError::ScalarParamUnsupported { index: 1, .. })
-    ));
+    let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
+    assert!(matches!(kernel.execute(&[]), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
 
     let mut builder = FunctionBuilder::new("main");
     let a = builder.param("A", [4], DataType::Float32);
     let func = builder.finish(Stmt::Evaluate(a.load([0usize])));
-    assert!(matches!(CCompileBackend::compile(&func, &cpu, &Default::default()), Err(CCompileError::NoOutputs)));
+    let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
+    assert!(matches!(kernel.execute(&[]), Err(CCompileError::NoOutputs)));
 }
 
 #[test]
@@ -366,7 +364,7 @@ fn parallel_schedule_without_openmp() {
     let func = schedule.function().unwrap();
 
     let options = CCompileOptions { openmp: OpenMpPolicy::Disable, ..Default::default() };
-    let backend = CCompileBackend::compile_with(&func, &cpu, &options).unwrap();
+    let backend = CCompiledKernel::compile(&func, &options).unwrap();
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![5.0, 6.0, 7.0, 8.0], vec![4], &cpu);
@@ -378,12 +376,12 @@ fn parallel_schedule_without_openmp() {
 fn two_kernels_named_main_are_independent() {
     require_cc!();
     let cpu = Cpu::default();
-    let add = CCompileBackend::compile(&elementwise(), &cpu, &Default::default()).unwrap();
+    let add = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
     let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
     let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) * b.at([&axes[0]])).unwrap();
-    let mul = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
+    let mul = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
     let lhs = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let rhs = f32_tensor(vec![2.0, 2.0, 2.0, 2.0], vec![4], &cpu);

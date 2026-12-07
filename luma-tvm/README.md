@@ -12,20 +12,20 @@ tir::Function (ForStmt / BlockStmt / StoreStmt)
 C source ──▶ cc ──▶ dlopen ──▶ compiled kernel
                                    │
                                    ▼
-                        CompileBackend + DynTensor
+                        CompiledKernel + DynTensor
 ```
 
 - **TE**: describe each output element (`compute`, `compute_reduce`, `placeholder`, `reduce_axis`, `sum` / `max` / `min`, elementwise operators).
 - **Lower**: turn a TE graph into one `tir::Function`. The output and placeholders are buffer parameters; every intermediate compute (and reduce temporary) becomes an `alloc_buffers` entry of the root block, so multi-stage graphs are materialized and emitted in topological order.
 - **Schedule**: transform the TIR loop plan without changing the math (`split`, `fuse`, `reorder`, `parallel`, `vectorize`, `unroll`, `compute_at`).
-- **Run**: generate C, compile it with the system `cc`, load it with `libloading`, and execute it through `CompileBackend` on luma tensors. The C backend uses `Cpu`, so inputs and outputs are `DynTensor<Cpu>` — no bespoke host-tensor type.
+- **Run**: generate C, compile it with the system `cc`, load it with `libloading`, and execute it through `CompiledKernel` on luma tensors. The C backend uses `Cpu`, so inputs and outputs are `DynTensor<Cpu>` — no bespoke host-tensor type.
 
 ## Example
 
 ```rust
 use luma_cpu::Cpu;
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
-use luma_tvm::runtime::{CompileBackend, CpuBackend};
+use luma_tvm::runtime::{CompiledKernel, CpuBackend};
 use luma_tvm::te;
 use luma_tvm::tir::{DataType, Schedule};
 
