@@ -1,7 +1,7 @@
 pub mod c;
 pub mod rust;
 use crate::{
-    ir::{FuncId, tir},
+    ir::tir,
     module::{FuncBody, Module},
     runtime::{RuntimeError, RuntimeResult},
 };
@@ -9,10 +9,6 @@ use luma_tensor::{Device, DynTensor};
 use std::collections::HashMap;
 
 /// A compiled execution backend for a single [`Function`].
-///
-/// Implementations are device-specific: the C backend uses `Cpu`, while a
-/// future GPU backend would use its own device type. The trait is deliberately
-/// small — compilation produces `Self`, and `execute` runs one call.
 pub trait CompiledKernel: Sized {
     type Dev: Device;
     type Options: Sized + Default;
@@ -26,19 +22,16 @@ pub trait CompiledKernel: Sized {
     /// `args` has exactly one tensor per `Function::params` entry, in order:
     /// inputs and outputs are both supplied by the caller, and the kernel
     /// writes into output buffers. The backend allocates no result tensors.
-    fn execute(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error>;
+    fn run(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error>;
 }
 
-pub struct Executable<B: CompiledKernel> {
+pub struct VMExecutable<B: CompiledKernel> {
     pub module: Module,
-    pub kernels: HashMap<FuncId, B>,
-    /// Device used to allocate runtime tensors (e.g. `CallTir` outputs) and to
-    /// compile the kernels.
-    pub device: B::Dev,
+    pub kernels: HashMap<String, B>,
 }
 
-impl<B: CompiledKernel> Executable<B> {
-    pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
+impl<B: CompiledKernel> VMExecutable<B> {
+    pub fn compile(module: Module, options: &B::Options) -> RuntimeResult<Self> {
         module.validate()?;
 
         // 编译所有 tir::Function
@@ -46,12 +39,12 @@ impl<B: CompiledKernel> Executable<B> {
         for module_func in module.functions() {
             if let FuncBody::Tir(func) = &module_func.body {
                 let kernel = B::compile(func, options).map_err(|err| RuntimeError::Backend(err.to_string()))?;
-                kernels.insert(module_func.id, kernel);
+                kernels.insert(module_func.name.clone(), kernel);
             }
         }
 
         // TODO opt
 
-        Ok(Self { module, kernels, device: device.clone() })
+        Ok(Self { module, kernels })
     }
 }

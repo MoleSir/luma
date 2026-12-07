@@ -1,4 +1,4 @@
-use crate::{FuncId, ModuleError, ir::relax};
+use crate::{ModuleError, ir::relax};
 
 pub type RuntimeResult<T> = std::result::Result<T, RuntimeError>;
 
@@ -17,10 +17,10 @@ pub enum RuntimeError {
     NoEntry,
 
     #[error("function {0} is not in the module")]
-    UnknownFunction(FuncId),
+    UnknownFunction(String),
 
     #[error("no compiled kernel for function {0}")]
-    MissingKernel(FuncId),
+    MissingKernel(String),
 
     #[error("input count mismatch: expected {expected}, got {got}")]
     InputCount { expected: usize, got: usize },

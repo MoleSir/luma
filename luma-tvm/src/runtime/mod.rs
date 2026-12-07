@@ -6,23 +6,23 @@ pub use error::*;
 use luma_tensor::DynTensor;
 pub use vm::*;
 
-use crate::{FuncId, Module};
+use crate::Module;
 
-pub struct ModuleRuntime<B: CompiledKernel> {
-    execute: Executable<B>,
+pub struct ModuleRuntime<C: CompiledKernel> {
+    execute: VMExecutable<C>,
 }
 
-impl<B: CompiledKernel> ModuleRuntime<B> {
-    pub fn compile(module: Module, device: &B::Dev, options: &B::Options) -> RuntimeResult<Self> {
-        let execute = Executable::compile(module, device, options)?;
+impl<C: CompiledKernel> ModuleRuntime<C> {
+    pub fn compile(module: Module, options: &C::Options) -> RuntimeResult<Self> {
+        let execute = VMExecutable::compile(module, options)?;
         Ok(Self { execute })
     }
 
-    pub fn run(&self, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        VirtualMachine::new(&self.execute).run(inputs)
+    pub fn run(&self, inputs: &[DynTensor<C::Dev>], device: &C::Dev) -> RuntimeResult<Vec<DynTensor<C::Dev>>> {
+        VirtualMachine::new(&self.execute, device).run(inputs)
     }
 
-    pub fn run_entry(&self, entry: FuncId, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        VirtualMachine::new(&self.execute).run_entry(entry, inputs)
+    pub fn run_entry(&self, entry: &str, inputs: &[DynTensor<C::Dev>], device: &C::Dev) -> RuntimeResult<Vec<DynTensor<C::Dev>>> {
+        VirtualMachine::new(&self.execute, device).run_entry(entry, inputs)
     }
 }

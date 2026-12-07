@@ -1,5 +1,5 @@
 use crate::id::define_id;
-use crate::ir::{AttrValue, DType, FuncId, Shape, TensorType, VarType};
+use crate::ir::{AttrValue, DType, Shape, TensorType, VarType};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -7,11 +7,11 @@ pub enum Expr {
     /// A use of an already-defined SSA value.
     Value(ValueId),
 
-    /// Call a TIR-level function (`tir::Function`) by module reference.
-    CallTir { callee: FuncId, args: Vec<Expr>, out: Vec<TensorType> },
+    /// Call a TIR-level function (`tir::Function`) by module name.
+    CallTir { callee: String, args: Vec<Expr>, out: Vec<TensorType> },
 
-    /// Call another Relax function by module reference.
-    Call { callee: FuncId, args: Vec<Expr> },
+    /// Call another Relax function by module name.
+    Call { callee: String, args: Vec<Expr> },
 
     /// Group several values into a tuple.
     Tuple(Vec<Expr>),
@@ -91,7 +91,7 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{DType, FuncId, TensorType};
+    use crate::ir::{DType, TensorType};
 
     #[test]
     fn call_tir_binds_a_value() {
@@ -101,7 +101,7 @@ mod tests {
         let mut func = Function::new("main", vec![x.clone()], z.ty.clone());
         func.bindings.push(Binding {
             dst: z.clone(),
-            expr: Expr::CallTir { callee: FuncId::new(), args: vec![Expr::Value(x.id)], out: vec![out_ty] },
+            expr: Expr::CallTir { callee: "callee".to_string(), args: vec![Expr::Value(x.id)], out: vec![out_ty] },
         });
         func.ret = Expr::Value(z.id);
 

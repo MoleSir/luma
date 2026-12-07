@@ -1,4 +1,3 @@
-use super::FuncId;
 use crate::ir::relax::{self, ValueId, ValueType};
 use crate::ir::tir;
 
@@ -7,32 +6,35 @@ pub enum ModuleError {
     #[error("duplicate function name `{0}`")]
     DuplicateName(String),
 
+    #[error("function name cannot be empty")]
+    EmptyFunctionName,
+
     #[error("module has no entry function")]
     NoEntry,
 
     #[error("entry function {0} is not in the module")]
-    MissingEntry(FuncId),
+    MissingEntry(String),
 
     #[error("function {0} is not in the module")]
-    UnknownFunction(FuncId),
+    UnknownFunction(String),
 
     #[error("value {0} is not defined")]
     UnknownValue(ValueId),
 
     #[error("function {func} has the wrong kind: expected {expected}")]
-    WrongFunctionKind { func: FuncId, expected: &'static str },
+    WrongFunctionKind { func: String, expected: &'static str },
 
     #[error("function {func} argument count mismatch: expected {expected}, got {got}")]
-    ArityMismatch { func: FuncId, expected: usize, got: usize },
+    ArityMismatch { func: String, expected: usize, got: usize },
 
     #[error("function {func} parameter count mismatch: expected {expected}, got {got}")]
-    ParamCountMismatch { func: FuncId, expected: usize, got: usize },
+    ParamCountMismatch { func: String, expected: usize, got: usize },
 
     #[error("parameter {index} of function {func} has the wrong role: expected {expected}")]
-    WrongParamRole { func: FuncId, index: usize, expected: &'static str },
+    WrongParamRole { func: String, index: usize, expected: &'static str },
 
     #[error("function {func} output count mismatch: expected {expected}, got {got}")]
-    OutputCountMismatch { func: FuncId, expected: usize, got: usize },
+    OutputCountMismatch { func: String, expected: usize, got: usize },
 
     #[error("type mismatch in {context}: expected {expected:?}, got {got:?}")]
     TypeMismatch { context: String, expected: ValueType, got: ValueType },
@@ -44,7 +46,7 @@ pub enum ModuleError {
     TupleIndexOutOfRange { index: usize, len: usize },
 
     #[error("recursive Relax call involving function {0}")]
-    RecursiveCall(FuncId),
+    RecursiveCall(String),
 
     #[error("unsupported: {0}")]
     Unsupported(String),

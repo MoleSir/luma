@@ -5,8 +5,8 @@ use thiserror::Error;
 
 use crate::ir::VarType;
 use crate::ir::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function, IntDType,
-    IterType, ParamKind, Stmt, UnaryOp, VarId,
+    BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function, IntDType, IterType,
+    ParamKind, Stmt, UnaryOp, VarId,
 };
 
 #[derive(Debug, Error)]
@@ -126,10 +126,7 @@ impl<'a> Printer<'a> {
         self.out.push_str("    sign * y\n");
         self.out.push_str("}\n\n");
 
-        let function_name = match self.func.attrs.get("global_symbol") {
-            Some(AttrValue::String(name)) => sanitize_ident(name),
-            _ => "main".to_string(),
-        };
+        let function_name = sanitize_ident(&self.func.name);
 
         let mut buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
         for param in &self.func.params {
@@ -600,9 +597,9 @@ mod tests {
 
     fn matmul_func() -> Function {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [4, 4], DType::F32);
-        let b = func_builder.param("B", [4, 4], DType::F32);
-        let c = func_builder.output_param("C", [4, 4], DType::F32);
+        let a = func_builder.param_tensor("A", [4, 4], DType::F32);
+        let b = func_builder.param_tensor("B", [4, 4], DType::F32);
+        let c = func_builder.param_output("C", [4, 4], DType::F32);
 
         let body = grid([("i", 4), ("j", 4), ("k", 4)], |[i, j, k]| {
             let mut builder = BlockBuilder::new();
@@ -615,7 +612,7 @@ mod tests {
             builder.build("C").unwrap()
         });
 
-        func_builder.finish(body)
+        func_builder.build(body)
     }
 
     #[test]
@@ -642,8 +639,8 @@ mod tests {
     #[test]
     fn lowers_scalar_param() {
         let mut func_builder = FunctionBuilder::new("main");
-        let n = func_builder.scalar_param("n", VarType::Index);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
+        let n = func_builder.param_scalar("n", VarType::Index);
+        let func = func_builder.build(Stmt::Evaluate(Expr::var(&n)));
         let out = generate_rust(&func).unwrap();
         assert!(out.source.contains(": i64"));
     }
@@ -651,16 +648,16 @@ mod tests {
     #[test]
     fn rejects_unsupported_dtype() {
         let mut func_builder = FunctionBuilder::new("main");
-        let _a = func_builder.param("A", [2, 2], DType::F16);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::index(0)));
+        let _a = func_builder.param_tensor("A", [2, 2], DType::F16);
+        let func = func_builder.build(Stmt::Evaluate(Expr::index(0)));
         assert!(matches!(generate_rust(&func), Err(RustError::UnsupportedDtype(DType::F16))));
     }
 
     #[test]
     fn rejects_wrong_index_count() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [2, 2], DType::F32);
-        let func = func_builder.finish(Stmt::Evaluate(a.load([0usize])));
+        let a = func_builder.param_tensor("A", [2, 2], DType::F32);
+        let func = func_builder.build(Stmt::Evaluate(a.load([0usize])));
         assert!(matches!(generate_rust(&func), Err(RustError::IndexCountMismatch { .. })));
     }
 }

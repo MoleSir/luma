@@ -3,10 +3,10 @@ mod common;
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::TensorType;
-use luma_tvm::ir::relax::{FuncBuilder, ValueType};
+use luma_tvm::ir::relax::{FunctionBuilder as RelaxFunctionBuilder, ValueType};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
-use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, grid};
+use luma_tvm::ir::tir::{DType, Function, FunctionBuilder as TirFunctionBuilder, grid};
 use luma_tvm::module::Module;
 use luma_tvm::runtime::ModuleRuntime;
 use luma_tvm::runtime::c::CCompiledKernel;
@@ -29,22 +29,22 @@ fn add_tir() -> Function {
     let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
-    te::lower(&c).unwrap()
+    te::lower_named("add", &c).unwrap()
 }
 
 fn add_module() -> Module {
     let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
-    let add_id = module.add_tir("add", add_tir()).unwrap();
+    module.add_tir(add_tir()).unwrap();
 
-    let mut builder = FuncBuilder::new("main", ValueType::Tensor(out.clone()));
-    let x = builder.param("x", ValueType::Tensor(out.clone()));
-    let y = builder.param("y", ValueType::Tensor(out.clone()));
-    let z = builder.call_tir("z", add_id, [x, y], vec![out]).unwrap();
+    let mut builder = RelaxFunctionBuilder::new("main", ValueType::Tensor(out.clone()));
+    let x = builder.param_typed("x", ValueType::Tensor(out.clone()));
+    let y = builder.param_typed("y", ValueType::Tensor(out.clone()));
+    let z = builder.call_tir("z", "add", [x, y], vec![out]).unwrap();
     builder.ret(z);
 
-    let main = module.add_relax("main", builder.build().unwrap()).unwrap();
-    module.set_entry(main).unwrap();
+    module.add_relax(builder.build().unwrap()).unwrap();
+    module.set_entry("main").unwrap();
     module
 }
 
@@ -52,11 +52,11 @@ fn add_module() -> Module {
 fn executes_relax_call_tir() {
     require_cc!();
     let cpu = Cpu::default();
-    let executor = ModuleRuntime::<CCompiledKernel>::compile(add_module(), &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CCompiledKernel>::compile(add_module(), &Default::default()).unwrap();
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
-    let outputs = executor.run(&[a, b]).unwrap();
+    let outputs = executor.run(&[a, b], &cpu).unwrap();
 
     assert_eq!(outputs.len(), 1);
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 22.0, 33.0, 44.0]);
@@ -66,23 +66,23 @@ fn nested_call_module() -> Module {
     let ty = ValueType::tensor([4], DType::F32);
     let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
-    let add_id = module.add_tir("add", add_tir()).unwrap();
+    module.add_tir(add_tir()).unwrap();
 
-    let mut helper = FuncBuilder::new("helper", ty.clone());
-    let x = helper.param("x", ty.clone());
-    let y = helper.param("y", ty.clone());
-    let sum = helper.call_tir("sum", add_id, [x, y], vec![out.clone()]).unwrap();
+    let mut helper = RelaxFunctionBuilder::new("helper", ty.clone());
+    let x = helper.param_typed("x", ty.clone());
+    let y = helper.param_typed("y", ty.clone());
+    let sum = helper.call_tir("sum", "add", [x, y], vec![out.clone()]).unwrap();
     helper.ret(sum);
-    let helper_id = module.add_relax("helper", helper.build().unwrap()).unwrap();
+    module.add_relax(helper.build().unwrap()).unwrap();
 
-    let mut main = FuncBuilder::new("main", ty.clone());
-    let x = main.param("x", ty.clone());
-    let y = main.param("y", ty.clone());
-    let first = main.call("first", helper_id, [x, y.clone()], ty.clone());
-    let second = main.call("second", helper_id, [first, y], ty.clone());
+    let mut main = RelaxFunctionBuilder::new("main", ty.clone());
+    let x = main.param_typed("x", ty.clone());
+    let y = main.param_typed("y", ty.clone());
+    let first = main.call("first", "helper", [x, y.clone()], ty.clone());
+    let second = main.call("second", "helper", [first, y], ty.clone());
     main.ret(second);
-    let main_id = module.add_relax("main", main.build().unwrap()).unwrap();
-    module.set_entry(main_id).unwrap();
+    module.add_relax(main.build().unwrap()).unwrap();
+    module.set_entry("main").unwrap();
     module
 }
 
@@ -90,11 +90,11 @@ fn nested_call_module() -> Module {
 fn executes_relax_call() {
     require_cc!();
     let cpu = Cpu::default();
-    let executor = ModuleRuntime::<CCompiledKernel>::compile(nested_call_module(), &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CCompiledKernel>::compile(nested_call_module(), &Default::default()).unwrap();
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
-    let outputs = executor.run(&[a, b]).unwrap();
+    let outputs = executor.run(&[a, b], &cpu).unwrap();
 
     assert_eq!(outputs.len(), 1);
     assert_eq!(f32_values(&outputs[0]), vec![21.0, 42.0, 63.0, 84.0]);
@@ -105,38 +105,39 @@ fn executes_tir_entry() {
     require_cc!();
     let cpu = Cpu::default();
     let mut module = Module::new();
-    let id = module.add_tir("main", add_tir()).unwrap();
-    module.set_entry(id).unwrap();
+    module.add_tir(add_tir()).unwrap();
+    module.set_entry("add").unwrap();
 
-    let executor = ModuleRuntime::<CCompiledKernel>::compile(module, &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CCompiledKernel>::compile(module, &Default::default()).unwrap();
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
-    let outputs = executor.run(&[a, b]).unwrap();
+    let outputs = executor.run(&[a, b], &cpu).unwrap();
 
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 22.0, 33.0, 44.0]);
 }
 
 fn two_output_tir() -> Function {
-    let mut builder = FunctionBuilder::new("two");
-    let a = builder.param("A", [4], DType::F32);
-    let c = builder.output_param("C", [4], DType::F32);
-    let d = builder.output_param("D", [4], DType::F32);
+    let mut builder = TirFunctionBuilder::new("two");
+    let a = builder.param_tensor("A", [4], DType::F32);
+    let c = builder.param_output("C", [4], DType::F32);
+    let d = builder.param_output("D", [4], DType::F32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
-    builder.finish(body)
+    builder.build(body)
 }
 
 fn multi_output_module() -> Module {
     let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
-    let two_id = module.add_tir("two", two_output_tir()).unwrap();
+    module.add_tir(two_output_tir()).unwrap();
 
-    let mut builder = FuncBuilder::new("main", ValueType::Tuple(vec![ValueType::Tensor(out.clone()), ValueType::Tensor(out.clone())]));
-    let x = builder.param("x", ValueType::Tensor(out.clone()));
-    let pair = builder.call_tir("pair", two_id, [x], vec![out.clone(), out]).unwrap();
+    let mut builder =
+        RelaxFunctionBuilder::new("main", ValueType::Tuple(vec![ValueType::Tensor(out.clone()), ValueType::Tensor(out.clone())]));
+    let x = builder.param_typed("x", ValueType::Tensor(out.clone()));
+    let pair = builder.call_tir("pair", "two", [x], vec![out.clone(), out]).unwrap();
     builder.ret(pair);
 
-    let main = module.add_relax("main", builder.build().unwrap()).unwrap();
-    module.set_entry(main).unwrap();
+    module.add_relax(builder.build().unwrap()).unwrap();
+    module.set_entry("main").unwrap();
     module
 }
 
@@ -144,10 +145,10 @@ fn multi_output_module() -> Module {
 fn executes_multi_output_call_tir() {
     require_cc!();
     let cpu = Cpu::default();
-    let executor = ModuleRuntime::<CCompiledKernel>::compile(multi_output_module(), &cpu, &Default::default()).unwrap();
+    let executor = ModuleRuntime::<CCompiledKernel>::compile(multi_output_module(), &Default::default()).unwrap();
 
     let x = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
-    let outputs = executor.run(&[x]).unwrap();
+    let outputs = executor.run(&[x], &cpu).unwrap();
 
     assert_eq!(outputs.len(), 2);
     assert_eq!(f32_values(&outputs[0]), vec![2.0, 3.0, 4.0, 5.0]);

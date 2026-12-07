@@ -3,7 +3,7 @@ use crate::{Graph, Node, NodeOp};
 use luma_tensor::ReduceOp;
 use luma_tvm::ir::{te, tir};
 
-pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<tir::Function> {
+pub fn lower_node(graph: &Graph, index: usize, name: &str, node: &Node) -> TvmCompileResult<tir::Function> {
     let out_id = *node.outputs.first().ok_or(TvmCompileError::NoOutputs)?;
     let out_value = graph.value(out_id);
 
@@ -117,7 +117,7 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
         return Err(TvmCompileError::UnsupportedNode { node: index, op: format!("{} output dtype mismatch", node.op) });
     }
 
-    te::lower(&out).map_err(Into::into)
+    te::lower_named(name, &out).map_err(Into::into)
 }
 
 fn require_arity(inputs: &[te::Tensor], expected: usize, index: usize, op: &NodeOp) -> TvmCompileResult<()> {

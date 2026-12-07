@@ -127,7 +127,7 @@ impl FunctionBuilder {
     }
 
     /// Declare an input tensor parameter and return its buffer handle.
-    pub fn param(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
+    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
         let buffer = Buffer::new(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Input(buffer.clone())));
@@ -136,7 +136,7 @@ impl FunctionBuilder {
     }
 
     /// Declare an output tensor parameter and return its buffer handle.
-    pub fn output_param(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
+    pub fn param_output(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
         let buffer = Buffer::new(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Output(buffer.clone())));
@@ -145,7 +145,7 @@ impl FunctionBuilder {
     }
 
     /// Declare a scalar parameter.
-    pub fn scalar_param(&mut self, name: impl Into<String>, vtype: impl Into<crate::ir::VarType>) -> Var {
+    pub fn param_scalar(&mut self, name: impl Into<String>, vtype: impl Into<crate::ir::VarType>) -> Var {
         let var = Var::new(name, vtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Scalar(var.clone())));
@@ -172,15 +172,13 @@ impl FunctionBuilder {
         self.attrs.insert(key.into(), value);
     }
 
-    pub fn finish(mut self, body: Stmt) -> Function {
+    pub fn build(mut self, body: Stmt) -> Function {
         let alloc_buffers = body.collect_buffers();
         for (id, buffer) in alloc_buffers {
             self.buffers.entry(id).or_insert(buffer);
         }
 
-        self.attrs.entry("global_symbol".to_string()).or_insert_with(|| AttrValue::String(self.name.clone()));
-
-        Function { params: self.params, buffers: self.buffers, attrs: self.attrs, body }
+        Function { name: self.name, params: self.params, buffers: self.buffers, attrs: self.attrs, body }
     }
 }
 
@@ -219,9 +217,9 @@ mod tests {
     #[test]
     fn gemm_prints_as_tvmscript() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [128, 128], DType::F32);
-        let b = func_builder.param("B", [128, 128], DType::F32);
-        let c = func_builder.output_param("C", [128, 128], DType::F32);
+        let a = func_builder.param_tensor("A", [128, 128], DType::F32);
+        let b = func_builder.param_tensor("B", [128, 128], DType::F32);
+        let c = func_builder.param_output("C", [128, 128], DType::F32);
 
         let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
             let mut builder = BlockBuilder::new();
@@ -232,7 +230,7 @@ mod tests {
             builder.build("C").unwrap()
         });
 
-        let func = func_builder.finish(body);
+        let func = func_builder.build(body);
         let text = func.to_string();
 
         assert!(text.contains("@T.prim_func"), "{text}");
@@ -247,11 +245,11 @@ mod tests {
     #[test]
     fn params_distinguish_roles() {
         let mut func_builder = FunctionBuilder::new("main");
-        let b = func_builder.param("B", [4], DType::F32);
-        let n = func_builder.scalar_param("n", DType::I32);
-        let a = func_builder.output_param("A", [4], DType::F32);
+        let b = func_builder.param_tensor("B", [4], DType::F32);
+        let n = func_builder.param_scalar("n", DType::I32);
+        let a = func_builder.param_output("A", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| a.store([i], b.load([i]) + n.expr()));
-        let func = func_builder.finish(body);
+        let func = func_builder.build(body);
 
         assert!(matches!(func.params[0].kind, ParamKind::Input(_)));
         assert!(matches!(func.params[1].kind, ParamKind::Scalar(_)));

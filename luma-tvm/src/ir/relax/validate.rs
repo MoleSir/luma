@@ -103,7 +103,7 @@ fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result
 mod tests {
     use super::*;
     use crate::ir::relax::{Binding, Value, ValueId};
-    use crate::ir::{DType, FuncId, TensorType, VarType};
+    use crate::ir::{DType, TensorType, VarType};
 
     fn tensor() -> ValueType {
         ValueType::Tensor(TensorType::new([4], DType::F32))
@@ -117,7 +117,7 @@ mod tests {
         func.bindings.push(Binding {
             dst: z.clone(),
             expr: Expr::CallTir {
-                callee: FuncId::new(),
+                callee: "callee".to_string(),
                 args: vec![Expr::Value(x.id), Expr::Value(y.id)],
                 out: vec![TensorType::new([4], DType::F32)],
             },

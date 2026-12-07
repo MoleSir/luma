@@ -1,8 +1,5 @@
-use crate::id::define_id;
 pub use luma_tensor::Shape;
 pub use luma_tensor::{CmpOp, DType, FloatDType, FloatUnaryOp, IntDType};
-
-define_id!(FuncId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VarType {

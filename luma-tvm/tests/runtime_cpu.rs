@@ -67,7 +67,7 @@ fn bool_output(shape: &[usize], cpu: &Cpu) -> DynTensor<Cpu> {
 fn run(backend: &CCompiledKernel, inputs: Vec<DynTensor<Cpu>>, outputs: Vec<DynTensor<Cpu>>) -> Vec<DynTensor<Cpu>> {
     let mut args = inputs;
     args.extend(outputs.iter().cloned());
-    backend.execute(&args).unwrap();
+    backend.run(&args).unwrap();
     outputs
 }
 
@@ -217,8 +217,8 @@ fn non_contiguous_input_is_materialized() {
 
 fn function_alloc_buffer() -> Function {
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DType::F32);
-    let c = builder.output_param("C", [4], DType::F32);
+    let a = builder.param_tensor("A", [4], DType::F32);
+    let c = builder.param_output("C", [4], DType::F32);
     let y = builder.alloc_buffer("Y", [4], DType::F32);
 
     let stage_y = tir::grid([("i", 4)], |[i]| {
@@ -234,7 +234,7 @@ fn function_alloc_buffer() -> Function {
         block.build("C").unwrap()
     });
 
-    builder.finish(Stmt::Seq(vec![stage_y, stage_c]))
+    builder.build(Stmt::Seq(vec![stage_y, stage_c]))
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn multi_stage_chain() {
 }
 
 #[test]
-fn execute_repeatedly_with_different_inputs() {
+fn run_repeatedly_with_different_inputs() {
     require_cc!();
     let cpu = Cpu::default();
     let backend = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
@@ -298,18 +298,18 @@ fn input_validation_errors() {
     let cpu = Cpu::default();
     let backend = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
-    assert!(matches!(backend.execute(&[]), Err(CCompileError::ArgCount { expected: 3, got: 0 })));
+    assert!(matches!(backend.run(&[]), Err(CCompileError::ArgCount { expected: 3, got: 0 })));
 
     let a = f32_tensor(vec![1.0; 4], vec![4], &cpu);
     let wrong_dtype = i32_tensor(vec![1; 4], vec![4], &cpu);
     assert!(matches!(
-        backend.execute(&[DynTensor::Float(a.clone()), DynTensor::Int(wrong_dtype), f32_output(&[4], &cpu)]),
+        backend.run(&[DynTensor::Float(a.clone()), DynTensor::Int(wrong_dtype), f32_output(&[4], &cpu)]),
         Err(CCompileError::InputDtype { index: 1, .. })
     ));
 
     let wrong_shape = f32_tensor(vec![1.0; 8], vec![8], &cpu);
     assert!(matches!(
-        backend.execute(&[DynTensor::Float(a), DynTensor::Float(wrong_shape), f32_output(&[4], &cpu)]),
+        backend.run(&[DynTensor::Float(a), DynTensor::Float(wrong_shape), f32_output(&[4], &cpu)]),
         Err(CCompileError::InputShape { index: 1, .. })
     ));
 }
@@ -337,18 +337,18 @@ fn rejects_scalar_params_and_missing_outputs() {
     require_cc!();
 
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.output_param("A", [4], DType::F32);
-    let n = builder.scalar_param("n", DType::I32);
+    let a = builder.param_output("A", [4], DType::F32);
+    let n = builder.param_scalar("n", DType::I32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
-    let func = builder.finish(body);
+    let func = builder.build(body);
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
-    assert!(matches!(kernel.execute(&[]), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
+    assert!(matches!(kernel.run(&[]), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
 
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DType::F32);
-    let func = builder.finish(Stmt::Evaluate(a.load([0usize])));
+    let a = builder.param_tensor("A", [4], DType::F32);
+    let func = builder.build(Stmt::Evaluate(a.load([0usize])));
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
-    assert!(matches!(kernel.execute(&[]), Err(CCompileError::NoOutputs)));
+    assert!(matches!(kernel.run(&[]), Err(CCompileError::NoOutputs)));
 }
 
 #[test]

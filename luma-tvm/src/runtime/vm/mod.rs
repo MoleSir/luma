@@ -1,21 +1,24 @@
 use crate::{
-    ir::{DType, FuncId, relax, tir},
+    ir::{DType, relax, tir},
     module::FuncBody,
-    runtime::{CompiledKernel, Executable, RuntimeError, RuntimeResult},
+    runtime::{CompiledKernel, VMExecutable, RuntimeError, RuntimeResult},
 };
 use luma_tensor::{Device, DynTensor, Shape};
 use std::collections::HashMap;
+
 pub struct VirtualMachine<'a, B: CompiledKernel> {
-    pub execute: &'a Executable<B>,
+    pub execute: &'a VMExecutable<B>,
+    pub device: B::Dev,
 }
+
 enum RuntimeValue<D: Device> {
     Tensor(DynTensor<D>),
     Tuple(Vec<RuntimeValue<D>>),
 }
 
 impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
-    pub fn new(execute: &'a Executable<B>) -> Self {
-        Self { execute }
+    pub fn new(execute: &'a VMExecutable<B>, device: &B::Dev) -> Self {
+        Self { execute, device: device.clone() }
     }
 
     pub fn run(&self, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
@@ -23,8 +26,8 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
         self.run_entry(entry, inputs)
     }
 
-    pub fn run_entry(&self, entry: FuncId, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
-        let module_func = self.execute.module.get(entry).ok_or(RuntimeError::UnknownFunction(entry))?;
+    pub fn run_entry(&self, entry: &str, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
+        let module_func = self.execute.module.get(entry).ok_or_else(|| RuntimeError::UnknownFunction(entry.to_string()))?;
 
         match &module_func.body {
             FuncBody::Tir(func) => {
@@ -40,18 +43,13 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
         }
     }
 
-    fn execute_tir_entry(
-        &self,
-        entry: FuncId,
-        func: &tir::Function,
-        inputs: &[DynTensor<B::Dev>],
-    ) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
+    fn execute_tir_entry(&self, entry: &str, func: &tir::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
         let expected_inputs = func.params.iter().filter(|param| param.is_input()).count();
         if inputs.len() != expected_inputs {
             return Err(RuntimeError::InputCount { expected: expected_inputs, got: inputs.len() });
         }
 
-        let kernel = self.execute.kernels.get(&entry).ok_or(RuntimeError::MissingKernel(entry))?;
+        let kernel = self.execute.kernels.get(entry).ok_or_else(|| RuntimeError::MissingKernel(entry.to_string()))?;
         let mut input_iter = inputs.iter();
         let mut outputs = Vec::new();
         let mut args = Vec::with_capacity(func.params.len());
@@ -63,7 +61,7 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
                     args.push(input.clone());
                 }
                 tir::ParamKind::Output(buffer) => {
-                    let output = allocate_tensor(buffer.ty.dtype, &buffer.ty.shape, &self.execute.device)?;
+                    let output = allocate_tensor(buffer.ty.dtype, &buffer.ty.shape, &self.device)?;
                     outputs.push(output.clone());
                     args.push(output);
                 }
@@ -76,7 +74,7 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
             }
         }
 
-        kernel.execute(&args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+        kernel.run(&args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
         Ok(outputs)
     }
 
@@ -143,7 +141,7 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
             relax::Expr::Value(id) => env.get(id).cloned().ok_or(RuntimeError::UnknownValue(*id)),
             // 如果是调用 tir 函数，查询得到编译好的 kernel 调用
             relax::Expr::CallTir { callee, args, out } => {
-                let kernel = self.execute.kernels.get(callee).ok_or(RuntimeError::MissingKernel(*callee))?;
+                let kernel = self.execute.kernels.get(callee).ok_or_else(|| RuntimeError::MissingKernel(callee.clone()))?;
 
                 // 遍历 tir 函数的执行输入 args，对 arg 求值（只能支持得到 tensor），收集到 inputs 中
                 let mut call_args = Vec::with_capacity(args.len() + out.len());
@@ -159,12 +157,12 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
                 // these buffers.
                 let mut outputs = Vec::with_capacity(out.len());
                 for output_ty in out {
-                    let output = allocate_tensor(output_ty.dtype, &output_ty.shape, &self.execute.device)?;
+                    let output = allocate_tensor(output_ty.dtype, &output_ty.shape, &self.device)?;
                     outputs.push(output.clone());
                     call_args.push(output);
                 }
 
-                kernel.execute(&call_args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+                kernel.run(&call_args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
 
                 // 根据输出 Tensor 数量，封装到 RuntimeValue 中
                 if outputs.len() == 1 {
@@ -174,7 +172,7 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
                 }
             }
             relax::Expr::Call { callee, args } => {
-                let func = self.execute.module.get(*callee).ok_or(RuntimeError::UnknownFunction(*callee))?;
+                let func = self.execute.module.get(callee).ok_or_else(|| RuntimeError::UnknownFunction(callee.clone()))?;
                 let func_body = match &func.body {
                     FuncBody::Relax(func) => func,
                     FuncBody::Tir(_) => {

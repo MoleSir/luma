@@ -1,8 +1,8 @@
 use super::error::{CCompileError, CCompileResult};
 use crate::ir::VarType;
 use crate::ir::tir::{
-    AttrValue, BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function, IntDType,
-    IterType, ParamKind, Stmt, UnaryOp, VarId,
+    BinaryOp, BlockStmt, Buffer, BufferId, CmpOp, DType, Expr, FloatDType, FloatUnaryOp, ForKind, ForStmt, Function, IntDType, IterType,
+    ParamKind, Stmt, UnaryOp, VarId,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -101,10 +101,7 @@ impl<'a> Printer<'a> {
         self.out.push_str("    return a - tir_floordiv(a, b) * b;\n");
         self.out.push_str("}\n\n");
 
-        let function_name = match self.func.attrs.get("global_symbol") {
-            Some(AttrValue::String(name)) => sanitize_ident(name),
-            _ => "main".to_string(),
-        };
+        let function_name = sanitize_ident(&self.func.name);
         if function_name == "tir_floordiv" || function_name == "tir_floormod" {
             return Err(CCompileError::ReservedSymbol(function_name));
         }
@@ -672,9 +669,9 @@ mod tests {
 
     fn matmul_func() -> Function {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [4, 4], DType::F32);
-        let b = func_builder.param("B", [4, 4], DType::F32);
-        let c = func_builder.output_param("C", [4, 4], DType::F32);
+        let a = func_builder.param_tensor("A", [4, 4], DType::F32);
+        let b = func_builder.param_tensor("B", [4, 4], DType::F32);
+        let c = func_builder.param_output("C", [4, 4], DType::F32);
 
         let body = grid([("i", 4), ("j", 4), ("k", 4)], |[i, j, k]| {
             let mut builder = BlockBuilder::new();
@@ -687,7 +684,7 @@ mod tests {
             builder.build("C").unwrap()
         });
 
-        func_builder.finish(body)
+        func_builder.build(body)
     }
 
     #[test]
@@ -718,8 +715,8 @@ mod tests {
     #[test]
     fn lowers_scalar_param() {
         let mut func_builder = FunctionBuilder::new("main");
-        let n = func_builder.scalar_param("n", VarType::Index);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::var(&n)));
+        let n = func_builder.param_scalar("n", VarType::Index);
+        let func = func_builder.build(Stmt::Evaluate(Expr::var(&n)));
         let out = generate_c(&func).unwrap();
         assert!(out.source.contains("int64_t v"));
         assert!(out.source.contains("*(int64_t*)args[0]"));
@@ -728,24 +725,24 @@ mod tests {
     #[test]
     fn rejects_unsupported_dtype() {
         let mut func_builder = FunctionBuilder::new("main");
-        let _a = func_builder.param("A", [2, 2], DType::F16);
-        let func = func_builder.finish(Stmt::Evaluate(Expr::index(0)));
+        let _a = func_builder.param_tensor("A", [2, 2], DType::F16);
+        let func = func_builder.build(Stmt::Evaluate(Expr::index(0)));
         assert!(matches!(generate_c(&func), Err(CCompileError::UnsupportedDtype(DType::F16))));
     }
 
     #[test]
     fn rejects_wrong_index_count() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [2, 2], DType::F32);
-        let func = func_builder.finish(Stmt::Evaluate(a.load([0usize])));
+        let a = func_builder.param_tensor("A", [2, 2], DType::F32);
+        let func = func_builder.build(Stmt::Evaluate(a.load([0usize])));
         assert!(matches!(generate_c(&func), Err(CCompileError::IndexCountMismatch { .. })));
     }
 
     #[test]
     fn heap_allocates_block_buffers() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [4], DType::F32);
-        let c = func_builder.output_param("C", [4], DType::F32);
+        let a = func_builder.param_tensor("A", [4], DType::F32);
+        let c = func_builder.param_output("C", [4], DType::F32);
         let temp = Buffer::new("temp", [4], DType::F32);
 
         let body = grid([("i", 4)], |[i]| {
@@ -755,7 +752,7 @@ mod tests {
             block.body(seq([temp.store([&vi], a.load([&vi]) + 1.0f32), c.store([&vi], temp.load([&vi]) * 2.0f32)]));
             block.build("root").unwrap()
         });
-        let func = func_builder.finish(body);
+        let func = func_builder.build(body);
         let out = generate_c(&func).unwrap();
         assert!(out.source.contains("calloc("), "{}", out.source);
         assert!(out.source.contains("free("), "{}", out.source);
@@ -765,8 +762,8 @@ mod tests {
     #[test]
     fn frees_alloc_buffers_after_predicate() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.param("A", [4], DType::F32);
-        let c = func_builder.output_param("C", [4], DType::F32);
+        let a = func_builder.param_tensor("A", [4], DType::F32);
+        let c = func_builder.param_output("C", [4], DType::F32);
         let temp = Buffer::new("temp", [4], DType::F32);
 
         let body = grid([("i", 4)], |[i]| {
@@ -777,7 +774,7 @@ mod tests {
             block.body(seq([temp.store([&vi], a.load([&vi]) + 1.0f32), c.store([&vi], temp.load([&vi]) * 2.0f32)]));
             block.build("root").unwrap()
         });
-        let func = func_builder.finish(body);
+        let func = func_builder.build(body);
         let out = generate_c(&func).unwrap();
         let calloc = out.source.find("calloc(").unwrap();
         let predicate = out.source.find("< 2LL").unwrap();
@@ -789,8 +786,8 @@ mod tests {
     #[test]
     fn rejects_reserved_function_name() {
         let mut func_builder = FunctionBuilder::new("tir_floordiv");
-        let a = func_builder.output_param("A", [2], DType::F32);
-        let func = func_builder.finish(a.store([0usize], 0.0f32));
+        let a = func_builder.param_output("A", [2], DType::F32);
+        let func = func_builder.build(a.store([0usize], 0.0f32));
         assert!(matches!(generate_c(&func), Err(CCompileError::ReservedSymbol(_))));
     }
 
@@ -798,10 +795,10 @@ mod tests {
     #[test]
     fn rejects_loop_extent_larger_than_i64() {
         let mut func_builder = FunctionBuilder::new("main");
-        let a = func_builder.output_param("A", [1], DType::F32);
+        let a = func_builder.param_output("A", [1], DType::F32);
         let body =
             Stmt::For(ForStmt { kind: ForKind::Serial, var: Var::index("i"), len: usize::MAX, body: Box::new(a.store([0usize], 0.0f32)) });
-        let func = func_builder.finish(body);
+        let func = func_builder.build(body);
         assert!(matches!(generate_c(&func), Err(CCompileError::BufferTooLarge(_))));
     }
 }

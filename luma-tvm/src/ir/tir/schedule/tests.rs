@@ -3,9 +3,9 @@ use crate::ir::tir::{BlockBuilder, DType, FunctionBuilder, grid};
 
 fn gemm() -> Function {
     let mut func_builder = FunctionBuilder::new("main");
-    let a = func_builder.param("A", [128, 128], DType::F32);
-    let b = func_builder.param("B", [128, 128], DType::F32);
-    let c = func_builder.output_param("C", [128, 128], DType::F32);
+    let a = func_builder.param_tensor("A", [128, 128], DType::F32);
+    let b = func_builder.param_tensor("B", [128, 128], DType::F32);
+    let c = func_builder.param_output("C", [128, 128], DType::F32);
 
     let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
         let mut builder = BlockBuilder::new();
@@ -16,7 +16,7 @@ fn gemm() -> Function {
         builder.build("C").unwrap()
     });
 
-    func_builder.finish(body)
+    func_builder.build(body)
 }
 
 #[test]

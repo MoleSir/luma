@@ -2,9 +2,9 @@ use luma_tvm::ir::tir::{self, *};
 
 fn main() {
     let mut func_builder = FunctionBuilder::new("main");
-    let a = func_builder.param("A", [128, 128], DType::F32);
-    let b = func_builder.param("B", [128, 128], DType::F32);
-    let c = func_builder.output_param("C", [128, 128], DType::F32);
+    let a = func_builder.param_tensor("A", [128, 128], DType::F32);
+    let b = func_builder.param_tensor("B", [128, 128], DType::F32);
+    let c = func_builder.param_output("C", [128, 128], DType::F32);
 
     let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
         let mut block = BlockBuilder::new();
@@ -17,6 +17,6 @@ fn main() {
         block.build("C").expect("failed to build the GEMM block")
     });
 
-    let func = func_builder.finish(body);
+    let func = func_builder.build(body);
     println!("{func}");
 }

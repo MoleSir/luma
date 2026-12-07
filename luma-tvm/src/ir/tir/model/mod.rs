@@ -254,6 +254,7 @@ impl Param {
 /// A TIR-level function.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
+    pub name: String,
     pub params: Vec<Param>,
     pub buffers: HashMap<BufferId, Buffer>,
     pub attrs: HashMap<String, AttrValue>,

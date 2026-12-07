@@ -140,7 +140,7 @@ impl CompiledKernel for CCompiledKernel {
         Ok(Self { params: func.params.clone(), function_name: generated.function.clone(), function, _library: library })
     }
 
-    fn execute(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error> {
+    fn run(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error> {
         let params = self.params();
 
         // `CompiledKernel::compile` produces a raw kernel and also supports
@@ -392,14 +392,14 @@ mod tests {
         use crate::ir::tir::Buffer;
 
         let mut builder = FunctionBuilder::new("main");
-        let a = builder.output_param("A", [4], DType::F32);
+        let a = builder.param_output("A", [4], DType::F32);
         let ghost = Buffer::new("ghost", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| {
             let first = a.store([i], 1.0f32);
             let second = ghost.store([i], 2.0f32);
             seq([first, second])
         });
-        let func = builder.finish(body);
+        let func = builder.build(body);
         assert!(matches!(generate_c(&func), Err(CCompileError::UndeclaredBuffer(_))));
     }
 }

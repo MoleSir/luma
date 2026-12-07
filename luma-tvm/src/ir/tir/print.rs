@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::ir::VarType;
-use crate::ir::tir::{
-    AttrValue, BinaryOp, BufferId, CmpOp, DType, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId,
-};
+use crate::ir::tir::{BinaryOp, BufferId, CmpOp, DType, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId};
 
 // Expression precedence, from loosest to tightest.
 const PREC_OR: u8 = 0;
@@ -234,13 +232,9 @@ impl Printer {
 impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let printer = Printer::new(self);
-        let name = match self.attrs.get("global_symbol") {
-            Some(AttrValue::String(name)) => name.as_str(),
-            _ => "main",
-        };
 
         writeln!(f, "@T.prim_func")?;
-        write!(f, "def {}(", name)?;
+        write!(f, "def {}(", self.name)?;
         for (index, param) in self.params.iter().enumerate() {
             if index > 0 {
                 write!(f, ", ")?;

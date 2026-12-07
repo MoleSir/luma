@@ -76,7 +76,7 @@ fn graph_to_module(graph: &Graph) -> TvmCompileResult<(luma_tvm::Module, Vec<Con
 
     // 新建 Module 对象、顶层 relax Function
     let mut module = luma_tvm::Module::new();
-    let mut main = relax::FuncBuilder::new("main", utils::output_type(graph)?);
+    let mut main = relax::FunctionBuilder::new("main", utils::output_type(graph)?);
     // 图使用 ValueId 记录计算的传播，上一个 Node 会计算出下一个 Node 要使用的 Value
     // 记录 ValueId 到 relax::Value 的映射。
     let mut env: HashMap<ValueId, relax::Value> = HashMap::new();
@@ -85,23 +85,25 @@ fn graph_to_module(graph: &Graph) -> TvmCompileResult<(luma_tvm::Module, Vec<Con
     for (i, &id) in graph.inputs.iter().enumerate() {
         // 计算图的输入，作为顶层函数的输入，插入到 relax 函数
         let value = graph.value(id);
-        let v = main.param(format!("input{i}"), relax::ValueType::Tensor(utils::tensor_type(value)?));
+        let ty = utils::tensor_type(value)?;
+        let v = main.param_tensor(format!("input{i}"), ty.shape, ty.dtype);
         // 记录输入参数的 id 是什么 relax::Value
         env.insert(id, v);
     }
     // 收集计算图的常量
     for &id in &constant_ids {
         let value = graph.value(id);
-        let v = main.param(format!("const{id}"), relax::ValueType::Tensor(utils::tensor_type(value)?));
+        let ty = utils::tensor_type(value)?;
+        let v = main.param_tensor(format!("const{id}"), ty.shape, ty.dtype);
         env.insert(id, v);
     }
 
     // 遍历计算图的结点，每个结点是一个 tir::Function
     for (i, node) in graph.nodes.iter().enumerate() {
-        // Ndeo -> tir::Function 插入到 module
-        let func = node::lower_node(graph, i, node)?;
+        // Node -> tir::Function 插入到 module
         let name = format!("node{i}");
-        let func_id = module.add_tir(name.clone(), func)?;
+        let func = node::lower_node(graph, i, &name, node)?;
+        module.add_tir(func)?;
 
         // func 只是函数，需要收集 node 输入 value -> 到 relax::Value
         let args = node
@@ -114,14 +116,14 @@ fn graph_to_module(graph: &Graph) -> TvmCompileResult<(luma_tvm::Module, Vec<Con
         let out_id = *node.outputs.first().ok_or(TvmCompileError::NoOutputs)?;
         // 推理输出 shape
         let out_ty = utils::tensor_type(graph.value(out_id))?;
-        // 插入 call_tir 表达式，指定 func_id + 输入参数 values + 输出目标的 value
-        let result = main.call_tir(format!("v{out_id}"), func_id, args, vec![out_ty])?;
+        // 插入 call_tir 表达式，指定被调函数名 + 输入参数 values + 输出目标的 value
+        let result = main.call_tir(format!("v{out_id}"), name, args, vec![out_ty])?;
         env.insert(out_id, result);
     }
 
     main.ret(utils::build_ret(&graph.outputs, &env)?);
-    let main_id = module.add_relax("main", main.build()?)?;
-    module.set_entry(main_id)?;
+    module.add_relax(main.build()?)?;
+    module.set_entry("main")?;
     module.validate()?;
 
     Ok((module, constant_specs))

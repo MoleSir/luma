@@ -12,7 +12,12 @@ use std::collections::{HashMap, HashSet};
 /// - output Tensor 作为输出参数（Function 没有返回值）；
 /// - 其余可达 ComputeOp 作为中间 buffer，放在 root block 的 alloc_buffers。
 pub fn lower(output: &Tensor) -> Result<Function> {
-    let mut lowering = Lowering::new(output);
+    lower_named("main", output)
+}
+
+/// Lower an output Tensor into a Function with an explicit function name.
+pub fn lower_named(name: impl Into<String>, output: &Tensor) -> Result<Function> {
+    let mut lowering = Lowering::new(output, name.into());
     lowering.run()
 }
 
@@ -22,6 +27,7 @@ pub fn create_schedule(output: &Tensor) -> Result<crate::ir::tir::Schedule> {
 }
 
 struct Lowering<'a> {
+    name: String,
     output: &'a Tensor,
     /// 拓扑序：placeholders 在前，computes 在后。
     order: Vec<Tensor>,
@@ -35,8 +41,9 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-    fn new(output: &'a Tensor) -> Self {
+    fn new(output: &'a Tensor, name: String) -> Self {
         Self {
+            name,
             output,
             order: Vec::new(),
             visited: HashSet::new(),
@@ -66,16 +73,16 @@ impl<'a> Lowering<'a> {
         self.used_names = names;
 
         // 利用 prim func build 创建 tensor
-        let mut func_builder = FunctionBuilder::new("main");
+        let mut func_builder = FunctionBuilder::new(self.name.clone());
 
         // 按照拓扑排序遍历 tensor，每个 tensor 会申请一个 Buffer 和 tensor 对应，得到 self.buffers 映射关系
         for tensor in &self.order {
             let dtype = tensor.dtype()?;
             // 根据 tensor 的类型获取 buffer 对象
             let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) {
-                func_builder.param(tensor.name(), tensor.shape().to_vec(), dtype)
+                func_builder.param_tensor(tensor.name(), tensor.shape().to_vec(), dtype)
             } else if tensor.id() == self.output.id() {
-                func_builder.output_param(tensor.name(), tensor.shape().to_vec(), dtype)
+                func_builder.param_output(tensor.name(), tensor.shape().to_vec(), dtype)
             } else {
                 // 中间 compute 在当前函数中临时申请 buffer。
                 let buffer = func_builder.alloc_buffer(tensor.name(), tensor.shape().to_vec(), dtype);
@@ -106,7 +113,7 @@ impl<'a> Lowering<'a> {
             Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: TirExpr::BoolImm(true), block: Box::new(root) })
         };
 
-        Ok(func_builder.finish(body))
+        Ok(func_builder.build(body))
     }
 
     fn collect_order(&mut self, tensor: &Tensor) -> Result<()> {

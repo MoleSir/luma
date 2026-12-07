@@ -38,7 +38,7 @@ fn main() {
     let output = DynTensor::Float(Tensor::<Cpu, Float>::zeros(Shape::new(vec![n, n]), &cpu).unwrap());
 
     let start = Instant::now();
-    backend.execute(&[DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone()), output.clone()]).unwrap();
+    backend.run(&[DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone()), output.clone()]).unwrap();
     let elapsed = start.elapsed();
 
     let expected = lhs.matmul(&rhs).unwrap();

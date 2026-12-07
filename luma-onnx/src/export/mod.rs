@@ -73,7 +73,7 @@ pub(crate) fn to_onnx_data_type(dtype: DType) -> tensor_proto::DType {
         DType::F16 => tensor_proto::DType::Float16,
         DType::BF16 => tensor_proto::DType::Bfloat16,
         DType::U32 => tensor_proto::DType::Uint32,
-        DType::I32 => tensor_proto::DType::I32,
+        DType::I32 => tensor_proto::DType::Int32,
         DType::U8 => tensor_proto::DType::Uint8,
         DType::Bool => tensor_proto::DType::Bool,
     }

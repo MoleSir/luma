@@ -151,11 +151,11 @@ fn zero_sized_buffers_are_allowed() {
 fn multiple_outputs_follow_param_order() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DType::F32);
-    let c = builder.output_param("C", [4], DType::F32);
-    let d = builder.output_param("D", [4], DType::F32);
+    let a = builder.param_tensor("A", [4], DType::F32);
+    let c = builder.param_output("C", [4], DType::F32);
+    let d = builder.param_output("D", [4], DType::F32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
-    let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&builder.build(body), &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
     let mut c = vec![0.0f32; 4];
@@ -170,10 +170,10 @@ fn multiple_outputs_follow_param_order() {
 fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.output_param("A", [4], DType::F32);
-    let n = builder.scalar_param("n", VarType::Index);
+    let a = builder.param_output("A", [4], DType::F32);
+    let n = builder.param_scalar("n", VarType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
-    let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
+    let kernel = CCompiledKernel::compile(&builder.build(body), &Default::default()).unwrap();
 
     let mut out = vec![0.0f32; 4];
     let mut n = 7i64;

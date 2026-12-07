@@ -19,6 +19,7 @@ mod verify;
 // =============================================================================
 
 pub struct Schedule {
+    name: String,
     params: Vec<Param>,
     buffers: HashMap<BufferId, Buffer>,
     attrs: HashMap<String, AttrValue>,
@@ -27,11 +28,11 @@ pub struct Schedule {
 
 impl Schedule {
     pub fn new(func: Function) -> Result<Self> {
-        let Function { params, buffers, attrs, body } = func;
+        let Function { name, params, buffers, attrs, body } = func;
 
         // 将 tir::Stmt 的 AST 转为 schdule 的图结构，方便修改
         let graph = arena::Graph::from_tir(body)?;
-        let schedule = Self { params, buffers, attrs, graph };
+        let schedule = Self { name, params, buffers, attrs, graph };
         schedule.verify()?;
         Ok(schedule)
     }
@@ -39,7 +40,13 @@ impl Schedule {
     pub fn function(self) -> Result<Function> {
         self.verify()?;
         let body = self.graph.to_tir()?;
-        Ok(Function { params: self.params.clone(), buffers: self.buffers.clone(), attrs: self.attrs.clone(), body })
+        Ok(Function {
+            name: self.name.clone(),
+            params: self.params.clone(),
+            buffers: self.buffers.clone(),
+            attrs: self.attrs.clone(),
+            body,
+        })
     }
 }
 

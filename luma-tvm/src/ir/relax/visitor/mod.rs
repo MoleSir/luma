@@ -65,7 +65,6 @@ pub trait ExprMutator: Sized {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::FuncId;
     use crate::ir::relax::ValueId;
 
     struct CountValues {
@@ -83,7 +82,7 @@ mod tests {
     #[test]
     fn visitor_uses_handle_expr() {
         let value = ValueId::new();
-        let expr = Expr::Tuple(vec![Expr::Value(value), Expr::Call { callee: FuncId::new(), args: vec![Expr::Value(value)] }]);
+        let expr = Expr::Tuple(vec![Expr::Value(value), Expr::Call { callee: "callee".to_string(), args: vec![Expr::Value(value)] }]);
         let mut visitor = CountValues { values: 0 };
         expr.visit(&mut visitor);
         assert_eq!(visitor.values, 2);
