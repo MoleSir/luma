@@ -1,5 +1,5 @@
 use crate::id::define_id;
-use crate::ir::{AttrValue, DataType, FuncId, TensorType};
+use crate::ir::{AttrValue, DType, FuncId, Shape, TensorType, VarType};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +51,7 @@ impl From<&Value> for Expr {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
     /// A scalar value, e.g. an integer index or a boolean predicate.
-    Scalar(DataType),
+    Scalar(VarType),
     /// A tensor value described by element dtype and shape.
     Tensor(TensorType),
     /// A tuple of values, used for multiple results.
@@ -59,7 +59,7 @@ pub enum ValueType {
 }
 
 impl ValueType {
-    pub fn tensor(shape: impl Into<Vec<usize>>, dtype: DataType) -> Self {
+    pub fn tensor(shape: impl Into<Shape>, dtype: DType) -> Self {
         Self::Tensor(TensorType::new(shape, dtype))
     }
 }
@@ -91,12 +91,12 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{DataType, FuncId, TensorType};
+    use crate::ir::{DType, FuncId, TensorType};
 
     #[test]
     fn call_tir_binds_a_value() {
-        let x = Value::new("x", ValueType::tensor([4], DataType::Float32));
-        let out_ty = TensorType::new([4], DataType::Float32);
+        let x = Value::new("x", ValueType::tensor([4], DType::F32));
+        let out_ty = TensorType::new([4], DType::F32);
         let z = Value::new("z", ValueType::Tensor(out_ty.clone()));
         let mut func = Function::new("main", vec![x.clone()], z.ty.clone());
         func.bindings.push(Binding {

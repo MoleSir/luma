@@ -1,6 +1,6 @@
 use super::{Error, Expr, ReduceKind, Result, Tensor, TensorId, TensorOp};
 use crate::ir::tir::{
-    BinaryOp, Block, BlockStmt, Buffer, DataType, Expr as TirExpr, FloatDType, ForKind, ForStmt, Function, FunctionBuilder, IntDType,
+    BinaryOp, Block, BlockStmt, Buffer, DType, Expr as TirExpr, FloatDType, ForKind, ForStmt, Function, FunctionBuilder, IntDType,
     IterType, IterVar, Stmt, Var,
 };
 use std::collections::{HashMap, HashSet};
@@ -247,9 +247,9 @@ impl<'a> Lowering<'a> {
                     prelude,
                 })
             }
-            Expr::Cast { dtype, value } => {
+            Expr::Cast { vtype, value } => {
                 let value = self.lower_expr(value, spatial_axes, stage_name)?;
-                Ok(LoweredExpr { value: TirExpr::Cast { dtype: *dtype, value: Box::new(value.value) }, prelude: value.prelude })
+                Ok(LoweredExpr { value: TirExpr::Cast { vtype: *vtype, value: Box::new(value.value) }, prelude: value.prelude })
             }
             Expr::Reduce { kind, value, axis } => {
                 if axis.iter_type != IterType::Reduce {
@@ -262,7 +262,10 @@ impl<'a> Lowering<'a> {
                     return Err(Error::Unsupported("nested reduction is not supported".to_string()));
                 }
 
-                let dtype = value.dtype()?;
+                let dtype = match value.vtype()? {
+                    crate::ir::VarType::Data(dtype) => dtype,
+                    crate::ir::VarType::Index => return Err(Error::Unsupported("cannot reduce an index expression".to_string())),
+                };
                 let name = self.unique_temp_name(stage_name);
                 let shape: Vec<usize> = spatial_axes.iter().map(|axis| axis.len).collect();
                 let temp = Buffer::new(name.clone(), shape, dtype);
@@ -337,7 +340,7 @@ fn wrap_block(block: Block) -> Stmt {
         .iter_vars
         .iter()
         .map(|iter_var| {
-            let var = Var::new(format!("{}_loop", iter_var.var.name), iter_var.var.dtype);
+            let var = Var::new(format!("{}_loop", iter_var.var.name), iter_var.var.vtype);
             (var, iter_var.len)
         })
         .collect();
@@ -350,28 +353,22 @@ fn wrap_block(block: Block) -> Stmt {
     stmt
 }
 
-fn reduce_identity(kind: ReduceKind, dtype: DataType) -> Result<TirExpr> {
+fn reduce_identity(kind: ReduceKind, dtype: DType) -> Result<TirExpr> {
     match kind {
         ReduceKind::Sum => match dtype {
-            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: 0 }),
-            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: 0 }),
-            DataType::Index => Ok(TirExpr::Index(0)),
-            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: 0.0 }),
-            _ => Err(Error::Unsupported(format!("reduce sum identity for dtype {dtype}"))),
+            DType::I32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: 0 }),
+            DType::F32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: 0.0 }),
+            _ => Err(Error::Unsupported(format!("reduce sum identity for dtype {dtype:?}"))),
         },
         ReduceKind::Max => match dtype {
-            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MIN as i64 }),
-            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: i64::MIN }),
-            DataType::Index => Ok(TirExpr::Index(0)),
-            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::NEG_INFINITY }),
-            _ => Err(Error::Unsupported(format!("reduce max identity for dtype {dtype}"))),
+            DType::I32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MIN as i64 }),
+            DType::F32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::NEG_INFINITY }),
+            _ => Err(Error::Unsupported(format!("reduce max identity for dtype {dtype:?}"))),
         },
         ReduceKind::Min => match dtype {
-            DataType::Int32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MAX as i64 }),
-            DataType::Int64 => Ok(TirExpr::IntImm { dtype: IntDType::I64, value: i64::MAX }),
-            DataType::Index => Ok(TirExpr::Index(i64::MAX as usize)),
-            DataType::Float32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::INFINITY }),
-            _ => Err(Error::Unsupported(format!("reduce min identity for dtype {dtype}"))),
+            DType::I32 => Ok(TirExpr::IntImm { dtype: IntDType::I32, value: i32::MAX as i64 }),
+            DType::F32 => Ok(TirExpr::FloatImm { dtype: FloatDType::F32, value: f64::INFINITY }),
+            _ => Err(Error::Unsupported(format!("reduce min identity for dtype {dtype:?}"))),
         },
     }
 }
@@ -384,8 +381,8 @@ mod tests {
     use crate::ir::{FloatUnaryOp, UnaryOp};
 
     fn gemm() -> (Tensor, Tensor, Tensor) {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
-        let b = placeholder(vec![4, 4], DataType::Float32, "B").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
+        let b = placeholder(vec![4, 4], DType::F32, "B").unwrap();
         let k = reduce_axis("k", 4);
         let c = compute(vec![4, 4], "C", |axes| sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
         (a, b, c)
@@ -393,8 +390,8 @@ mod tests {
 
     #[test]
     fn lowers_elementwise() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
-        let b = placeholder(vec![4, 4], DataType::Float32, "B").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
+        let b = placeholder(vec![4, 4], DType::F32, "B").unwrap();
         let c = compute(vec![4, 4], "C", |axes| a.at([&axes[0], &axes[1]]) + b.at([&axes[0], &axes[1]])).unwrap();
 
         let func = lower(&c).unwrap();
@@ -407,7 +404,7 @@ mod tests {
 
     #[test]
     fn lowers_float_unary() {
-        let a = placeholder(vec![4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4], DType::F32, "A").unwrap();
         let c = compute(vec![4], "C", |axes| Expr::Unary { op: UnaryOp::Float(FloatUnaryOp::Relu), value: Box::new(a.at([&axes[0]])) })
             .unwrap();
 
@@ -455,20 +452,20 @@ mod tests {
 
     #[test]
     fn rejects_placeholder_output() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         assert!(matches!(lower(&a), Err(Error::Unsupported(_))));
     }
 
     #[test]
     fn rejects_wrong_index_count() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let c = compute(vec![4, 4], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
         assert!(matches!(lower(&c), Err(Error::IndexCountMismatch { .. })));
     }
 
     #[test]
     fn lowers_reduce_inside_expression() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let k = reduce_axis("k", 4);
         let c = compute(vec![4], "C", |axes| sum(a.at([&axes[0], &k.var]), k.clone()) + 1.0f32).unwrap();
 
@@ -491,7 +488,7 @@ mod tests {
 
     #[test]
     fn lowers_multiple_reductions() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let k1 = reduce_axis("k1", 4);
         let k2 = reduce_axis("k2", 4);
         let c =
@@ -507,7 +504,7 @@ mod tests {
 
     #[test]
     fn lowers_max_reduction_inside_expression() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let k = reduce_axis("k", 4);
         let c = compute(vec![4], "C", |axes| max(a.at([&axes[0], &k.var]), k.clone()) - 1.0f32).unwrap();
 
@@ -520,7 +517,7 @@ mod tests {
 
     #[test]
     fn rejects_nested_reduction() {
-        let a = placeholder(vec![4, 4], DataType::Float32, "A").unwrap();
+        let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let k1 = reduce_axis("k1", 4);
         let k2 = reduce_axis("k2", 4);
         let c = compute(vec![4], "C", |axes| sum(sum(a.at([&axes[0], &k1.var]), k1.clone()), k2.clone())).unwrap();

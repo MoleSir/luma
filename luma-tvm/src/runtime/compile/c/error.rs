@@ -1,4 +1,4 @@
-use crate::ir::tir::{BufferId, DataType, VarId};
+use crate::ir::tir::{BufferId, DType, VarId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CCompileError {
@@ -9,7 +9,7 @@ pub enum CCompileError {
     Tensor(#[from] luma_tensor::Error),
 
     #[error("unsupported dtype for C lowering: {0:?}")]
-    UnsupportedDtype(DataType),
+    UnsupportedDtype(DType),
 
     #[error("buffer {0:?} is not registered")]
     UnknownBuffer(BufferId),
@@ -51,7 +51,7 @@ pub enum CCompileError {
     UnsupportedPlatform,
 
     #[error("scalar parameter {index} (`{name}`, {dtype:?}) is not supported by execute(); use invoke_raw")]
-    ScalarParamUnsupported { index: usize, name: String, dtype: DataType },
+    ScalarParamUnsupported { index: usize, name: String, dtype: crate::ir::VarType },
 
     #[error("kernel expects {expected} arguments, got {got}")]
     ArgCount { expected: usize, got: usize },

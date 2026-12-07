@@ -25,19 +25,19 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
         }
         NodeOp::BinaryScalarRhs(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::ops::binary_scalar_rhs(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_binary_op(*op))?
+            te::ops::binary_scalar_rhs(&inputs[0], utils::to_scalar_expr(*scalar)?, utils::to_binary_op(*op))?
         }
         NodeOp::BinaryScalarLhs(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::ops::binary_scalar_lhs(utils::to_scalar_expr(*scalar), &inputs[0], utils::to_binary_op(*op))?
+            te::ops::binary_scalar_lhs(utils::to_scalar_expr(*scalar)?, &inputs[0], utils::to_binary_op(*op))?
         }
         NodeOp::Cmp(op) => {
             require_arity(&inputs, 2, index, &node.op)?;
-            te::ops::cmp(&inputs[0], &inputs[1], utils::to_cmp_op(*op))?
+            te::ops::cmp(&inputs[0], &inputs[1], *op)?
         }
         NodeOp::CmpScalar(scalar, op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::ops::cmp_scalar(&inputs[0], utils::to_scalar_expr(*scalar), utils::to_cmp_op(*op))?
+            te::ops::cmp_scalar(&inputs[0], utils::to_scalar_expr(*scalar)?, *op)?
         }
         NodeOp::Cast(dtype) => {
             require_arity(&inputs, 1, index, &node.op)?;
@@ -45,7 +45,7 @@ pub fn lower_node(graph: &Graph, index: usize, node: &Node) -> TvmCompileResult<
         }
         NodeOp::FloatUnary(op) => {
             require_arity(&inputs, 1, index, &node.op)?;
-            te::ops::float_unary(&inputs[0], utils::to_float_unary_op(*op))?
+            te::ops::float_unary(&inputs[0], *op)?
         }
         NodeOp::And => {
             require_arity(&inputs, 2, index, &node.op)?;

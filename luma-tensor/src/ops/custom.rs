@@ -31,9 +31,11 @@ pub trait CustomOp2<Dev: Device> {
     /// ## Backward
     /// (arg1_grad, arg2_grad) = back_op(arg1, arg2, ret, ret_grad)
     fn backward(
-        &self, 
-        arg1: &Tensor<Dev>, arg2: &Tensor<Dev>,
-        ret: &Tensor<Dev>, ret_grad: &Tensor<Dev>
+        &self,
+        arg1: &Tensor<Dev>,
+        arg2: &Tensor<Dev>,
+        ret: &Tensor<Dev>,
+        ret_grad: &Tensor<Dev>,
     ) -> Result<(Tensor<Dev>, Tensor<Dev>), CustomOpError>;
 }
 
@@ -47,9 +49,12 @@ pub trait CustomOp3<Dev: Device> {
     /// ## Backward
     /// (arg1_grad, arg2_grad, arg3_grad) = back_op(arg1, arg2, arg3, ret, ret_grad)
     fn backward(
-        &self, 
-        arg1: &Tensor<Dev>, arg2: &Tensor<Dev>, arg3: &Tensor<Dev>,
-        ret: &Tensor<Dev>, ret_grad: &Tensor<Dev>
+        &self,
+        arg1: &Tensor<Dev>,
+        arg2: &Tensor<Dev>,
+        arg3: &Tensor<Dev>,
+        ret: &Tensor<Dev>,
+        ret_grad: &Tensor<Dev>,
     ) -> Result<(Tensor<Dev>, Tensor<Dev>, Tensor<Dev>), CustomOpError>;
 }
 
@@ -110,7 +115,7 @@ impl<D: Device> Tensor<D, Float> {
 impl CustomOpError {
     pub fn msg<S: Into<String>>(s: S) -> Self {
         let s = s.into();
-        Self( Box::new(MsgError(s)) )
+        Self(Box::new(MsgError(s)))
     }
 }
 
@@ -140,6 +145,6 @@ impl Display for CustomOpError {
 
 impl std::error::Error for CustomOpError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&*self.0) 
+        Some(&*self.0)
     }
 }

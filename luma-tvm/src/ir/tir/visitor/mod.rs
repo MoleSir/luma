@@ -146,7 +146,7 @@ pub trait StmtMutator: Sized {
                 true_value: Box::new(self.visit_expr(*true_value)),
                 false_value: Box::new(self.visit_expr(*false_value)),
             },
-            Expr::Cast { dtype, value } => Expr::Cast { dtype, value: Box::new(self.visit_expr(*value)) },
+            Expr::Cast { vtype, value } => Expr::Cast { vtype, value: Box::new(self.visit_expr(*value)) },
         };
 
         self.handle_expr(expr)
@@ -172,7 +172,7 @@ pub trait StmtMutator: Sized {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::tir::{BinaryOp, Buffer, DataType, FloatDType, grid};
+    use crate::ir::tir::{BinaryOp, Buffer, DType, FloatDType, grid};
 
     struct Counts {
         fors: usize,
@@ -195,8 +195,8 @@ mod tests {
     }
 
     fn elementwise_stmt() -> Stmt {
-        let a = Buffer::new("A", [4], DataType::Float32);
-        let b = Buffer::new("B", [4], DataType::Float32);
+        let a = Buffer::new("A", [4], DType::F32);
+        let b = Buffer::new("B", [4], DType::F32);
         grid([("i", 4)], |[i]| b.store([i], a.load([i]) + 1.0f32))
     }
 

@@ -497,7 +497,7 @@ pub struct TensorProto {
     #[prost(int64, repeated, tag = "1")]
     pub dims: Vec<i64>,
     /// The data type of the tensor.
-    /// This field MUST have a valid TensorProto.DataType value
+    /// This field MUST have a valid TensorProto.DType value
     #[prost(int32, tag = "2")]
     pub data_type: i32,
     #[prost(message, optional, tag = "3")]
@@ -608,7 +608,7 @@ pub mod tensor_proto {
         ::prost::Enumeration
     )]
     #[repr(i32)]
-    pub enum DataType {
+    pub enum DType {
         Undefined = 0,
         /// Basic types.
         ///
@@ -660,34 +660,34 @@ pub mod tensor_proto {
         /// follows IEEE 754, supports nan, inf, mostly used for gradients, no negative zero
         Float8e5m2fnuz = 20,
     }
-    impl DataType {
+    impl DType {
         /// String value of the enum field names used in the ProtoBuf definition.
         ///
         /// The values are not transformed in any way and thus are considered stable
         /// (if the ProtoBuf definition does not change) and safe for programmatic use.
         pub fn as_str_name(&self) -> &'static str {
             match self {
-                DataType::Undefined => "UNDEFINED",
-                DataType::Float => "FLOAT",
-                DataType::Uint8 => "UINT8",
-                DataType::Int8 => "INT8",
-                DataType::Uint16 => "UINT16",
-                DataType::Int16 => "INT16",
-                DataType::Int32 => "INT32",
-                DataType::Int64 => "INT64",
-                DataType::String => "STRING",
-                DataType::Bool => "BOOL",
-                DataType::Float16 => "FLOAT16",
-                DataType::Double => "DOUBLE",
-                DataType::Uint32 => "UINT32",
-                DataType::Uint64 => "UINT64",
-                DataType::Complex64 => "COMPLEX64",
-                DataType::Complex128 => "COMPLEX128",
-                DataType::Bfloat16 => "BFLOAT16",
-                DataType::Float8e4m3fn => "FLOAT8E4M3FN",
-                DataType::Float8e4m3fnuz => "FLOAT8E4M3FNUZ",
-                DataType::Float8e5m2 => "FLOAT8E5M2",
-                DataType::Float8e5m2fnuz => "FLOAT8E5M2FNUZ",
+                DType::Undefined => "UNDEFINED",
+                DType::Float => "FLOAT",
+                DType::Uint8 => "UINT8",
+                DType::Int8 => "INT8",
+                DType::Uint16 => "UINT16",
+                DType::Int16 => "INT16",
+                DType::I32 => "INT32",
+                DType::Int64 => "INT64",
+                DType::String => "STRING",
+                DType::Bool => "BOOL",
+                DType::Float16 => "FLOAT16",
+                DType::Double => "DOUBLE",
+                DType::Uint32 => "UINT32",
+                DType::Uint64 => "UINT64",
+                DType::Complex64 => "COMPLEX64",
+                DType::Complex128 => "COMPLEX128",
+                DType::Bfloat16 => "BFLOAT16",
+                DType::Float8e4m3fn => "FLOAT8E4M3FN",
+                DType::Float8e4m3fnuz => "FLOAT8E4M3FNUZ",
+                DType::Float8e5m2 => "FLOAT8E5M2",
+                DType::Float8e5m2fnuz => "FLOAT8E5M2FNUZ",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -699,7 +699,7 @@ pub mod tensor_proto {
                 "INT8" => Some(Self::Int8),
                 "UINT16" => Some(Self::Uint16),
                 "INT16" => Some(Self::Int16),
-                "INT32" => Some(Self::Int32),
+                "INT32" => Some(Self::I32),
                 "INT64" => Some(Self::Int64),
                 "STRING" => Some(Self::String),
                 "BOOL" => Some(Self::Bool),
@@ -842,7 +842,7 @@ pub mod type_proto {
     #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct Tensor {
         /// This field MUST NOT have the value of UNDEFINED
-        /// This field MUST have a valid TensorProto.DataType value
+        /// This field MUST have a valid TensorProto.DType value
         /// This field MUST be present for this version of the IR.
         #[prost(int32, tag = "1")]
         pub elem_type: i32,
@@ -864,7 +864,7 @@ pub mod type_proto {
     #[allow(clippy::derive_partial_eq_without_eq)]
     #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct Map {
-        /// This field MUST have a valid TensorProto.DataType value
+        /// This field MUST have a valid TensorProto.DType value
         /// This field MUST be present for this version of the IR.
         /// This field MUST refer to an integral type (\[U\]INT{8|16|32|64}) or STRING
         #[prost(int32, tag = "1")]
@@ -881,7 +881,7 @@ pub mod type_proto {
     pub struct Optional {
         /// The type and optional shape of the element wrapped.
         /// This field MUST be present for this version of the IR.
-        /// Possible values correspond to OptionalProto.DataType enum
+        /// Possible values correspond to OptionalProto.DType enum
         #[prost(message, optional, boxed, tag = "1")]
         pub elem_type: Option<
             ::prost::alloc::boxed::Box<super::TypeProto>,
@@ -891,7 +891,7 @@ pub mod type_proto {
     #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct SparseTensor {
         /// This field MUST NOT have the value of UNDEFINED
-        /// This field MUST have a valid TensorProto.DataType value
+        /// This field MUST have a valid TensorProto.DType value
         /// This field MUST be present for this version of the IR.
         #[prost(int32, tag = "1")]
         pub elem_type: i32,

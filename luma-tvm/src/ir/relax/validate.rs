@@ -103,10 +103,10 @@ fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result
 mod tests {
     use super::*;
     use crate::ir::relax::{Binding, Value, ValueId};
-    use crate::ir::{DataType, FuncId, TensorType};
+    use crate::ir::{DType, FuncId, TensorType, VarType};
 
     fn tensor() -> ValueType {
-        ValueType::Tensor(TensorType::new([4], DataType::Float32))
+        ValueType::Tensor(TensorType::new([4], DType::F32))
     }
 
     fn valid_function() -> Function {
@@ -119,7 +119,7 @@ mod tests {
             expr: Expr::CallTir {
                 callee: FuncId::new(),
                 args: vec![Expr::Value(x.id), Expr::Value(y.id)],
-                out: vec![TensorType::new([4], DataType::Float32)],
+                out: vec![TensorType::new([4], DType::F32)],
             },
         });
         func.ret = Expr::Value(z.id);
@@ -156,6 +156,6 @@ mod tests {
     }
 
     fn value_type_i32() -> ValueType {
-        ValueType::Scalar(DataType::Int32)
+        ValueType::Scalar(VarType::Data(DType::I32))
     }
 }

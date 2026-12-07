@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
+use luma_tensor::Shape;
+
 use super::validate::call_tir_value_type;
 use super::{Binding, Error, Expr, Function, Result, Value, ValueId, ValueType};
-use crate::ir::{AttrValue, DataType, FuncId, TensorType};
+use crate::ir::{AttrValue, DType, FuncId, TensorType};
 
 /// Builder for a Relax [`Function`].
 ///
@@ -12,8 +14,8 @@ use crate::ir::{AttrValue, DataType, FuncId, TensorType};
 ///
 /// ```ignore
 /// let mut f = FuncBuilder::new("main", out_ty.clone());
-/// let x = f.param("x", ValueType::tensor([4], DataType::Float32));
-/// let y = f.param("y", ValueType::tensor([4], DataType::Float32));
+/// let x = f.param("x", ValueType::tensor([4], DType::F32));
+/// let y = f.param("y", ValueType::tensor([4], DType::F32));
 /// let z = f.call_tir("z", add_id, [x, y], vec![out_ty.clone()])?;
 /// f.ret(z);
 /// let func = f.build()?;
@@ -49,7 +51,7 @@ impl FuncBuilder {
         value
     }
 
-    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl Into<Vec<usize>>, dtype: DataType) -> Value {
+    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Value {
         let typ = ValueType::Tensor(TensorType::new(shape, dtype));
         self.param(name, typ)
     }
@@ -139,10 +141,10 @@ impl FuncBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{DataType, FuncId, TensorType};
+    use crate::ir::{DType, FuncId, TensorType};
 
     fn f32_tensor(shape: [usize; 1]) -> ValueType {
-        ValueType::tensor(shape, DataType::Float32)
+        ValueType::tensor(shape, DType::F32)
     }
 
     #[test]
@@ -150,7 +152,7 @@ mod tests {
         let mut builder = FuncBuilder::new("main", f32_tensor([4]));
         let x = builder.param("x", f32_tensor([4]));
         let y = builder.param("y", f32_tensor([4]));
-        let out = TensorType::new([4], DataType::Float32);
+        let out = TensorType::new([4], DType::F32);
         let z = builder.call_tir("z", FuncId::new(), [x, y], vec![out]).unwrap();
         builder.ret(z);
 
@@ -164,7 +166,7 @@ mod tests {
     fn builds_multi_output_tuple_get_item() {
         let mut builder = FuncBuilder::new("main", f32_tensor([4]));
         let x = builder.param("x", f32_tensor([4]));
-        let out = TensorType::new([4], DataType::Float32);
+        let out = TensorType::new((4,), DType::F32);
         let pair = builder.call_tir("pair", FuncId::new(), [x], vec![out.clone(), out]).unwrap();
         let first = builder.tuple_get_item("first", &pair, 0).unwrap();
         builder.ret(first);

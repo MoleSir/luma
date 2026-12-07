@@ -192,8 +192,8 @@ impl Schedule {
         let outer_len = len.div_ceil(factor);
 
         // 生成 outer/inner 变量、替换后的新索引表达式
-        let var0 = Var::new(format!("{}_0", var.name), var.dtype); // outer
-        let var1 = Var::new(format!("{}_1", var.name), var.dtype); // inner
+        let var0 = Var::new(format!("{}_0", var.name), var.vtype); // outer
+        let var1 = Var::new(format!("{}_1", var.name), var.vtype); // inner
         // 用新的表达式替换原来的
         let index = &var0 * factor + &var1;
         let condition = expr::lt(index.clone(), len);
@@ -257,10 +257,10 @@ impl Schedule {
         let parent = self.node(lops[0].id)?.parent();
         let innermost = lops.last().unwrap();
         let body = self.as_for(innermost.id)?.body;
-        let dtype = vars[0].dtype;
+        let vtype = vars[0].vtype;
 
         // var_i = (fused / stride_i) % len_i；最外层不需要 % len_0
-        let fused_var = Var::new(format!("{}_fused", vars[0].name), dtype);
+        let fused_var = Var::new(format!("{}_fused", vars[0].name), vtype);
         let mut map = HashMap::new();
         let mut stride = total_len;
         for (i, (var, &len)) in vars.iter().zip(&lens).enumerate() {
@@ -375,7 +375,7 @@ impl Schedule {
         let mut map = HashMap::new();
         for lop in inner_loops {
             let for_ = self.as_for(lop.id)?;
-            let var = Var::new(for_.var.name.clone(), for_.var.dtype);
+            let var = Var::new(for_.var.name.clone(), for_.var.vtype);
             map.insert(for_.var.id, var.expr());
             new_loops.push((var, for_.len));
         }

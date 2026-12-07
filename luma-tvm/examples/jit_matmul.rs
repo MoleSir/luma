@@ -3,15 +3,15 @@ use std::time::Instant;
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::te;
-use luma_tvm::ir::tir::{DataType, Schedule};
+use luma_tvm::ir::tir::{DType, Schedule};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::{CCompileOptions, CCompiledKernel};
 
 fn main() {
     let n = 128usize;
 
-    let a = te::placeholder(vec![n, n], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![n, n], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![n, n], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![n, n], DType::F32, "B").unwrap();
     let k = te::reduce_axis("k", n);
     let c = te::compute(vec![n, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
 

@@ -124,10 +124,7 @@ impl NnOpDefault {
         };
         let mean_z = z.mean_keepdim(dim)?;
         let mean_zx = z.mul(&x_hat)?.mean_keepdim(dim)?;
-        let dx = z
-            .broadcast_sub(&mean_z)?
-            .broadcast_sub(&x_hat.broadcast_mul(&mean_zx)?)?
-            .broadcast_div(&r)?;
+        let dx = z.broadcast_sub(&mean_z)?.broadcast_sub(&x_hat.broadcast_mul(&mean_zx)?)?.broadcast_div(&r)?;
 
         let dweight = match weight {
             Some(_) => Some(reduce_leading(&grad.mul(&x_hat)?, dim)?),
@@ -201,10 +198,7 @@ impl NnOpDefault {
 
         let mean_z = zg.mean_keepdim(2)?;
         let mean_zx = zg.mul(&x_hat)?.mean_keepdim(2)?;
-        let dxg = zg
-            .broadcast_sub(&mean_z)?
-            .broadcast_sub(&x_hat.broadcast_mul(&mean_zx)?)?
-            .broadcast_div(&r)?;
+        let dxg = zg.broadcast_sub(&mean_z)?.broadcast_sub(&x_hat.broadcast_mul(&mean_zx)?)?.broadcast_div(&r)?;
         let dx = dxg.reshape(x.shape().clone())?;
 
         // Parameter gradients sum over N and every spatial axis.
@@ -224,9 +218,7 @@ impl NnOpDefault {
 }
 
 fn last_dim<D: Device>(x: &Tensor<D, Float>) -> Result<usize> {
-    x.rank()
-        .checked_sub(1)
-        .ok_or_else(|| crate::Error::Msg("expected input rank >= 1".into()))
+    x.rank().checked_sub(1).ok_or_else(|| crate::Error::Msg("expected input rank >= 1".into()))
 }
 
 /// Sum `t` over every axis except the last (`dim`), yielding a 1-D parameter

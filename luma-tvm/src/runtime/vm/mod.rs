@@ -1,10 +1,9 @@
 use crate::{
-    ir::{DataType, FuncId, relax, tir},
+    ir::{DType, FuncId, relax, tir},
     module::FuncBody,
     runtime::{CompiledKernel, Executable, RuntimeError, RuntimeResult},
 };
-use luma_tensor::dtype::{BoolDType, FloatDType, IntDType};
-use luma_tensor::{Bool, DType, Device, DynTensor, Float, Int, Shape, Tensor};
+use luma_tensor::{Device, DynTensor, Shape};
 use std::collections::HashMap;
 pub struct VirtualMachine<'a, B: CompiledKernel> {
     pub execute: &'a Executable<B>,
@@ -91,7 +90,7 @@ impl<'a, B: CompiledKernel> VirtualMachine<'a, B> {
             match &param.ty {
                 // 当前仅支持 Tensor 输入参数，检查输入 arg 的 shape 和 dtype
                 relax::ValueType::Tensor(expected) => {
-                    if !dtype_matches(expected.dtype, input.dtype()) || input.dims() != expected.shape.as_slice() {
+                    if !dtype_matches(expected.dtype, input.dtype()) || input.dims() != expected.shape.dims() {
                         return Err(RuntimeError::InputType {
                             index,
                             expected: param.ty.clone(),
@@ -223,16 +222,11 @@ fn flatten<D: Device>(value: RuntimeValue<D>) -> Vec<DynTensor<D>> {
     }
 }
 
-fn allocate_tensor<D: Device>(dtype: DataType, shape: &[usize], device: &D) -> RuntimeResult<DynTensor<D>> {
-    let shape = Shape::new(shape.to_vec());
-    Ok(match dtype {
-        DataType::Float32 => DynTensor::Float(Tensor::<D, Float>::zeros(shape, (device, FloatDType::F32))?),
-        DataType::Int32 => DynTensor::Int(Tensor::<D, Int>::zeros(shape, (device, IntDType::I32))?),
-        DataType::Bool => DynTensor::Bool(Tensor::<D, Bool>::falses(shape, (device, BoolDType::Bool))?),
-        other => return Err(RuntimeError::Unsupported(format!("cannot allocate output tensor of dtype {other}"))),
-    })
+fn allocate_tensor<D: Device>(dtype: DType, shape: &Shape, device: &D) -> RuntimeResult<DynTensor<D>> {
+    let bytes = vec![0u8; shape.element_count() * dtype.size_in_bytes()];
+    Ok(DynTensor::from_bytes(&bytes, dtype, shape.clone(), device)?)
 }
 
-fn dtype_matches(expected: DataType, got: DType) -> bool {
-    matches!((expected, got), (DataType::Float32, DType::F32) | (DataType::Int32, DType::I32) | (DataType::Bool, DType::Bool))
+fn dtype_matches(expected: DType, got: DType) -> bool {
+    expected == got
 }

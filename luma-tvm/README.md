@@ -27,12 +27,12 @@ use luma_cpu::Cpu;
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::runtime::{CompiledKernel, CpuBackend};
 use luma_tvm::te;
-use luma_tvm::tir::{DataType, Schedule};
+use luma_tvm::tir::{DType, Schedule};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let n = 1024;
-    let a = te::placeholder(vec![n], DataType::Float32, "A")?;
-    let b = te::placeholder(vec![n], DataType::Float32, "B")?;
+    let a = te::placeholder(vec![n], DType::F32, "A")?;
+    let b = te::placeholder(vec![n], DType::F32, "B")?;
     let c = te::compute(vec![n], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]]))?;
     let func = te::lower(&c)?;
 

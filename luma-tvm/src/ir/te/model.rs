@@ -1,7 +1,7 @@
 use super::{Error, Result};
 use crate::id::define_id;
 use crate::ir::tir::{IterVar, Var, VarId};
-use crate::ir::{BinaryOp, CmpOp, DataType, FloatDType, FloatUnaryOp, IntDType, UnaryOp};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -21,13 +21,13 @@ pub enum Expr {
     FloatImm { dtype: FloatDType, value: f64 },
     Index(usize),
     BoolImm(bool),
-    Var { id: VarId, dtype: DataType },
+    Var { id: VarId, vtype: VarType },
     Load { tensor: Tensor, indices: Vec<Expr> },
     Binary { op: BinaryOp, lhs: Box<Expr>, rhs: Box<Expr> },
     Unary { op: UnaryOp, value: Box<Expr> },
     Cmp { op: CmpOp, lhs: Box<Expr>, rhs: Box<Expr> },
     Select { cond: Box<Expr>, true_value: Box<Expr>, false_value: Box<Expr> },
-    Cast { dtype: DataType, value: Box<Expr> },
+    Cast { vtype: VarType, value: Box<Expr> },
     Reduce { kind: ReduceKind, value: Box<Expr>, axis: IterVar },
 }
 
@@ -43,7 +43,7 @@ pub struct Tensor {
 pub(crate) struct TensorNode {
     pub(crate) id: TensorId,
     pub(crate) name: String,
-    pub(crate) shape: Vec<usize>,
+    pub(crate) shape: crate::ir::Shape,
     pub(crate) op: TensorOp,
 }
 
@@ -55,7 +55,7 @@ pub(crate) enum TensorOp {
 }
 
 pub(crate) struct PlaceholderOp {
-    pub(crate) dtype: DataType,
+    pub(crate) dtype: DType,
 }
 
 pub(crate) struct ComputeOp {
@@ -73,13 +73,16 @@ impl Tensor {
     }
 
     pub fn shape(&self) -> &[usize] {
-        &self.node.shape
+        self.node.shape.dims()
     }
 
-    pub fn dtype(&self) -> Result<DataType> {
+    pub fn dtype(&self) -> Result<DType> {
         match &self.node.op {
             TensorOp::Placeholder(op) => Ok(op.dtype),
-            TensorOp::Compute(op) => op.body.dtype(),
+            TensorOp::Compute(op) => match op.body.vtype()? {
+                VarType::Data(dtype) => Ok(dtype),
+                VarType::Index => Err(Error::Unsupported("tensor compute body cannot have index type".to_string())),
+            },
         }
     }
 
@@ -113,8 +116,8 @@ impl Hash for Tensor {
 }
 
 impl Expr {
-    pub fn cast(self, dtype: DataType) -> Expr {
-        Expr::Cast { dtype, value: Box::new(self) }
+    pub fn cast(self, vtype: impl Into<VarType>) -> Expr {
+        Expr::Cast { vtype: vtype.into(), value: Box::new(self) }
     }
 
     pub fn binary(lhs: impl Into<Expr>, rhs: impl Into<Expr>, op: BinaryOp) -> Expr {
@@ -230,40 +233,41 @@ impl Expr {
         }
     }
 
-    pub fn dtype(&self) -> Result<DataType> {
+    pub fn vtype(&self) -> Result<VarType> {
         match self {
-            Expr::IntImm { dtype, .. } => Ok(dtype.to_data_type()),
-            Expr::FloatImm { dtype, .. } => Ok(dtype.to_data_type()),
-            Expr::Index(_) => Ok(DataType::Index),
-            Expr::BoolImm(_) => Ok(DataType::Bool),
-            Expr::Var { dtype, .. } => Ok(*dtype),
-            Expr::Load { tensor, .. } => tensor.dtype(),
+            Expr::IntImm { dtype, .. } => Ok(VarType::from(*dtype)),
+            Expr::FloatImm { dtype, .. } => Ok(VarType::from(*dtype)),
+            Expr::Index(_) => Ok(VarType::Index),
+            Expr::BoolImm(_) => Ok(VarType::Data(DType::Bool)),
+            Expr::Var { vtype, .. } => Ok(*vtype),
+            Expr::Load { tensor, .. } => Ok(VarType::Data(tensor.dtype()?)),
             Expr::Binary { op, lhs, rhs } => match op {
-                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => Ok(DataType::Bool),
-                _ => promote_dtype(lhs.dtype()?, rhs.dtype()?),
+                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => Ok(VarType::Data(DType::Bool)),
+                _ => promote_vtype(lhs.vtype()?, rhs.vtype()?),
             },
-            Expr::Unary { op: UnaryOp::Neg, value } => value.dtype(),
-            Expr::Unary { op: UnaryOp::Not, .. } | Expr::Cmp { .. } => Ok(DataType::Bool),
-            Expr::Unary { op: UnaryOp::Float(_), value } => match value.dtype()? {
-                dtype @ (DataType::Float16 | DataType::Float32) => Ok(dtype),
-                dtype => Err(Error::Unsupported(format!("float unary requires a float operand, got {dtype}"))),
+            Expr::Unary { op: UnaryOp::Neg, value } => value.vtype(),
+            Expr::Unary { op: UnaryOp::Not, .. } | Expr::Cmp { .. } => Ok(VarType::Data(DType::Bool)),
+            Expr::Unary { op: UnaryOp::Float(_), value } => match value.vtype()? {
+                VarType::Data(dtype) if dtype.is_float() => Ok(VarType::Data(dtype)),
+                vtype => Err(Error::Unsupported(format!("float unary requires a float operand, got {vtype:?}"))),
             },
-            Expr::Select { true_value, false_value, .. } => promote_dtype(true_value.dtype()?, false_value.dtype()?),
-            Expr::Cast { dtype, .. } => Ok(*dtype),
-            Expr::Reduce { value, .. } => value.dtype(),
+            Expr::Select { true_value, false_value, .. } => promote_vtype(true_value.vtype()?, false_value.vtype()?),
+            Expr::Cast { vtype, .. } => Ok(*vtype),
+            Expr::Reduce { value, .. } => value.vtype(),
         }
     }
 }
 
-fn promote_dtype(lhs: DataType, rhs: DataType) -> Result<DataType> {
+fn promote_vtype(lhs: VarType, rhs: VarType) -> Result<VarType> {
     if lhs == rhs {
         return Ok(lhs);
     }
     match (lhs, rhs) {
-        (DataType::Int32, DataType::Int64) | (DataType::Int64, DataType::Int32) => Ok(DataType::Int64),
-        (DataType::Int32, DataType::Index) | (DataType::Index, DataType::Int32) => Ok(DataType::Index),
-        (DataType::Float16, DataType::Float32) | (DataType::Float32, DataType::Float16) => Ok(DataType::Float32),
-        _ => Err(Error::DTypeMismatch { lhs, rhs }),
+        (VarType::Data(DType::I32), VarType::Index) | (VarType::Index, VarType::Data(DType::I32)) => Ok(VarType::Index),
+        (VarType::Data(DType::F16), VarType::Data(DType::F32)) | (VarType::Data(DType::F32), VarType::Data(DType::F16)) => {
+            Ok(VarType::Data(DType::F32))
+        }
+        (lhs, rhs) => Err(Error::DTypeMismatch { lhs, rhs }),
     }
 }
 
@@ -273,13 +277,13 @@ fn promote_dtype(lhs: DataType, rhs: DataType) -> Result<DataType> {
 
 impl From<&Var> for Expr {
     fn from(var: &Var) -> Self {
-        Expr::Var { id: var.id, dtype: var.dtype }
+        Expr::Var { id: var.id, vtype: var.vtype }
     }
 }
 
 impl From<Var> for Expr {
     fn from(var: Var) -> Self {
-        Expr::Var { id: var.id, dtype: var.dtype }
+        Expr::Var { id: var.id, vtype: var.vtype }
     }
 }
 
@@ -292,12 +296,6 @@ impl From<bool> for Expr {
 impl From<i32> for Expr {
     fn from(value: i32) -> Self {
         Expr::IntImm { dtype: IntDType::I32, value: value as i64 }
-    }
-}
-
-impl From<i64> for Expr {
-    fn from(value: i64) -> Self {
-        Expr::IntImm { dtype: IntDType::I64, value }
     }
 }
 
@@ -335,13 +333,6 @@ macro_rules! impl_te_binop {
             }
         }
 
-        impl $trait<i64> for Expr {
-            type Output = Expr;
-            fn $method(self, rhs: i64) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
-            }
-        }
-
         impl $trait<usize> for Expr {
             type Output = Expr;
             fn $method(self, rhs: usize) -> Expr {
@@ -364,13 +355,6 @@ macro_rules! impl_te_binop {
         }
 
         impl $trait<Expr> for i32 {
-            type Output = Expr;
-            fn $method(self, rhs: Expr) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
-            }
-        }
-
-        impl $trait<Expr> for i64 {
             type Output = Expr;
             fn $method(self, rhs: Expr) -> Expr {
                 Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
@@ -457,8 +441,8 @@ pub fn select(cond: impl Into<Expr>, true_value: impl Into<Expr>, false_value: i
     Expr::Select { cond: Box::new(cond.into()), true_value: Box::new(true_value.into()), false_value: Box::new(false_value.into()) }
 }
 
-pub fn cast(value: impl Into<Expr>, dtype: DataType) -> Expr {
-    value.into().cast(dtype)
+pub fn cast(value: impl Into<Expr>, vtype: impl Into<VarType>) -> Expr {
+    value.into().cast(vtype)
 }
 
 pub fn floordiv(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {

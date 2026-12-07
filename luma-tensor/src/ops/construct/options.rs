@@ -1,7 +1,8 @@
-use std::borrow::Cow;
 use crate::{
-    Bool, DType, DTypeKind, Device, Float, Int, Layout, Shape, Tensor, dtype::{BoolDType, FloatDType, IntDType}
+    Bool, DType, DTypeKind, Device, Float, Int, Layout, Shape, Tensor,
+    dtype::{BoolDType, FloatDType, IntDType},
 };
+use std::borrow::Cow;
 
 pub struct TensorCreationOptions<D: Device, K: DTypeKind<D>> {
     pub device: D,
@@ -79,9 +80,6 @@ impl<D: Device> From<BoolDType> for TensorCreationOptions<D, Bool> {
         Self { device: D::default(), dtype }
     }
 }
-
-
-
 
 pub trait ConstructDTypeKind<D: Device>: DTypeKind<D> {
     fn zeros_dispatch(shape: &Shape, device: &D, dtype: Self::DType) -> crate::Result<Self::Storage>;

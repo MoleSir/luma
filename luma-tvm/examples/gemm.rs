@@ -2,9 +2,9 @@ use luma_tvm::ir::tir::{self, *};
 
 fn main() {
     let mut func_builder = FunctionBuilder::new("main");
-    let a = func_builder.param("A", [128, 128], DataType::Float32);
-    let b = func_builder.param("B", [128, 128], DataType::Float32);
-    let c = func_builder.output_param("C", [128, 128], DataType::Float32);
+    let a = func_builder.param("A", [128, 128], DType::F32);
+    let b = func_builder.param("B", [128, 128], DType::F32);
+    let c = func_builder.output_param("C", [128, 128], DType::F32);
 
     let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
         let mut block = BlockBuilder::new();

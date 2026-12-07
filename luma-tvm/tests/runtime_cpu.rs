@@ -4,7 +4,7 @@ use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir;
-use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, Stmt};
+use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, Schedule, Stmt};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::generate_c;
 use luma_tvm::runtime::c::{CCompileError, CCompileOptions, CCompiledKernel, OpenMpPolicy};
@@ -79,8 +79,8 @@ fn assert_close(actual: &[f32], expected: &[f32]) {
 }
 
 fn elementwise() -> Function {
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
@@ -90,8 +90,8 @@ fn matmul() -> Function {
 }
 
 fn matmul_size(m: usize, k: usize, n: usize) -> Function {
-    let a = te::placeholder(vec![m, k], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![k, n], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![m, k], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![k, n], DType::F32, "B").unwrap();
     let k = te::reduce_axis("k", k);
     let c = te::compute(vec![m, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
     te::lower(&c).unwrap()
@@ -159,8 +159,8 @@ fn auto_scheduled_matmul_matches_luma_cpu() {
 fn i32_elementwise() {
     require_cc!();
     let cpu = Cpu::default();
-    let a = te::placeholder(vec![4], DataType::Int32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Int32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::I32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::I32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
@@ -174,9 +174,9 @@ fn i32_elementwise() {
 fn bool_input_and_output() {
     require_cc!();
     let cpu = Cpu::default();
-    let condition = te::placeholder(vec![4], DataType::Bool, "M").unwrap();
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let condition = te::placeholder(vec![4], DType::Bool, "M").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| te::select(condition.at([&axes[0]]), a.at([&axes[0]]), b.at([&axes[0]]))).unwrap();
     let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
@@ -186,8 +186,8 @@ fn bool_input_and_output() {
     let outputs = run(&backend, vec![DynTensor::Bool(mask), DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![1.0, 20.0, 3.0, 40.0]);
 
-    let lhs = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let rhs = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let lhs = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let rhs = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let cmp = te::compute(vec![4], "C", |axes| te::lt(lhs.at([&axes[0]]), rhs.at([&axes[0]]))).unwrap();
     let backend = CCompiledKernel::compile(&te::lower(&cmp).unwrap(), &Default::default()).unwrap();
     let lhs = f32_tensor(vec![1.0, 5.0, 3.0, 7.0], vec![4], &cpu);
@@ -200,8 +200,8 @@ fn bool_input_and_output() {
 fn non_contiguous_input_is_materialized() {
     require_cc!();
     let cpu = Cpu::default();
-    let a = te::placeholder(vec![2, 2], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![2, 2], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![2, 2], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![2, 2], DType::F32, "B").unwrap();
     let c = te::compute(vec![2, 2], "C", |axes| a.at([&axes[0], &axes[1]]) + b.at([&axes[0], &axes[1]])).unwrap();
     let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
@@ -217,9 +217,9 @@ fn non_contiguous_input_is_materialized() {
 
 fn function_alloc_buffer() -> Function {
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DataType::Float32);
-    let c = builder.output_param("C", [4], DataType::Float32);
-    let y = builder.alloc_buffer("Y", [4], DataType::Float32);
+    let a = builder.param("A", [4], DType::F32);
+    let c = builder.output_param("C", [4], DType::F32);
+    let y = builder.alloc_buffer("Y", [4], DType::F32);
 
     let stage_y = tir::grid([("i", 4)], |[i]| {
         let mut block = tir::BlockBuilder::new();
@@ -259,8 +259,8 @@ fn function_alloc_buffer_runs() {
 fn multi_stage_chain() {
     require_cc!();
     let cpu = Cpu::default();
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     let d = te::compute(vec![4], "D", |axes| c.at([&axes[0]]) * a.at([&axes[0]])).unwrap();
     let func = te::lower(&d).unwrap();
@@ -319,7 +319,7 @@ fn zero_sized_and_rank_zero() {
     require_cc!();
     let cpu = Cpu::default();
 
-    let a = te::placeholder(vec![0], DataType::Float32, "A").unwrap();
+    let a = te::placeholder(vec![0], DType::F32, "A").unwrap();
     let c = te::compute(vec![0], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
     let backend = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
     let input = f32_tensor(vec![], vec![0], &cpu);
@@ -337,15 +337,15 @@ fn rejects_scalar_params_and_missing_outputs() {
     require_cc!();
 
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.output_param("A", [4], DataType::Float32);
-    let n = builder.scalar_param("n", DataType::Int32);
+    let a = builder.output_param("A", [4], DType::F32);
+    let n = builder.scalar_param("n", DType::I32);
     let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.finish(body);
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     assert!(matches!(kernel.execute(&[]), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
 
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DataType::Float32);
+    let a = builder.param("A", [4], DType::F32);
     let func = builder.finish(Stmt::Evaluate(a.load([0usize])));
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     assert!(matches!(kernel.execute(&[]), Err(CCompileError::NoOutputs)));
@@ -378,8 +378,8 @@ fn two_kernels_named_main_are_independent() {
     let cpu = Cpu::default();
     let add = CCompiledKernel::compile(&elementwise(), &Default::default()).unwrap();
 
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) * b.at([&axes[0]])).unwrap();
     let mul = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 

@@ -15,15 +15,13 @@ pub trait DTypeKind<D: Device>: Sized {
     const KIND: DTypeKindTag;
 }
 
-pub trait DTypeKindT : 
-    Send + Sync + Clone + Copy + 'static 
-  + PartialEq + Eq + Debug + Default 
-  + Into<DType> + TryFrom<DType, Error = crate::Error> 
+pub trait DTypeKindT:
+    Send + Sync + Clone + Copy + 'static + PartialEq + Eq + Debug + Default + Into<DType> + TryFrom<DType, Error = crate::Error>
 {
     fn size_of(&self) -> usize;
 }
 
-pub trait Storage<D: Device, K: DTypeKind<D>> : Send + Sync + 'static {
+pub trait Storage<D: Device, K: DTypeKind<D>>: Send + Sync + 'static {
     fn dtype(&self) -> K::DType;
     fn device(&self) -> &D;
 }
@@ -233,7 +231,7 @@ impl TryFrom<DType> for FloatDType {
             DType::F16 => Ok(Self::F16),
             DType::F32 => Ok(Self::F32),
             DType::F64 => Ok(Self::F64),
-            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Float, got: value.kind() })
+            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Float, got: value.kind() }),
         }
     }
 }
@@ -255,7 +253,7 @@ impl TryFrom<DType> for IntDType {
             DType::I32 => Ok(Self::I32),
             DType::U32 => Ok(Self::U32),
             DType::U8 => Ok(Self::U8),
-            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Int, got: value.kind() })
+            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Int, got: value.kind() }),
         }
     }
 }
@@ -273,7 +271,7 @@ impl TryFrom<DType> for BoolDType {
     fn try_from(value: DType) -> Result<Self, Self::Error> {
         match value {
             DType::Bool => Ok(Self::Bool),
-            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Bool, got: value.kind() })
+            value => Err(crate::Error::DTypeKindMismatch { expected: DTypeKindTag::Bool, got: value.kind() }),
         }
     }
 }

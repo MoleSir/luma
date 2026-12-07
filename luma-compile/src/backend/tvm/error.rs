@@ -13,6 +13,9 @@ pub enum TvmCompileError {
     #[error("unsupported dtype: {0:?}")]
     UnsupportedDType(DType),
 
+    #[error("scalar value {0} does not fit in an i32 TIR literal")]
+    ScalarOutOfRange(i64),
+
     #[error("value {0} is not available")]
     MissingValue(ValueId),
 

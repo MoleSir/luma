@@ -1,5 +1,5 @@
-use crate::{Float, Int, Result, Tensor};
 use crate::ops::NnOpDefault;
+use crate::{Float, Int, Result, Tensor};
 
 /// Device-provided implementations of high-level NN operators.
 ///

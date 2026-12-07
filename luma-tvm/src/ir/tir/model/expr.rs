@@ -1,4 +1,5 @@
-use crate::ir::tir::{BinaryOp, Buffer, CmpOp, DataType, Expr, FloatDType, IntDType, UnaryOp, Var, VarId};
+use crate::ir::VarType;
+use crate::ir::tir::{BinaryOp, Buffer, CmpOp, Expr, FloatDType, IntDType, UnaryOp, Var, VarId};
 use std::{
     collections::HashMap,
     ops::{Add, Div, Mul, Neg, Sub},
@@ -31,12 +32,6 @@ impl From<bool> for Expr {
 impl From<i32> for Expr {
     fn from(value: i32) -> Self {
         Expr::int(IntDType::I32, value as i64)
-    }
-}
-
-impl From<i64> for Expr {
-    fn from(value: i64) -> Self {
-        Expr::int(IntDType::I64, value)
     }
 }
 
@@ -74,13 +69,6 @@ macro_rules! impl_expr_binop {
             }
         }
 
-        impl $trait<i64> for Expr {
-            type Output = Expr;
-            fn $method(self, rhs: i64) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self), rhs: Box::new(rhs.into()) }
-            }
-        }
-
         impl $trait<f32> for Expr {
             type Output = Expr;
             fn $method(self, rhs: f32) -> Expr {
@@ -110,13 +98,6 @@ macro_rules! impl_expr_binop {
         }
 
         impl $trait<Expr> for i32 {
-            type Output = Expr;
-            fn $method(self, rhs: Expr) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
-            }
-        }
-
-        impl $trait<Expr> for i64 {
             type Output = Expr;
             fn $method(self, rhs: Expr) -> Expr {
                 Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.into()), rhs: Box::new(rhs) }
@@ -188,13 +169,6 @@ macro_rules! impl_var_binop {
             }
         }
 
-        impl $trait<i64> for &Var {
-            type Output = Expr;
-            fn $method(self, rhs: i64) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
-            }
-        }
-
         impl $trait<usize> for &Var {
             type Output = Expr;
             fn $method(self, rhs: usize) -> Expr {
@@ -247,13 +221,6 @@ macro_rules! impl_var_binop {
         impl $trait<i32> for Var {
             type Output = Expr;
             fn $method(self, rhs: i32) -> Expr {
-                Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
-            }
-        }
-
-        impl $trait<i64> for Var {
-            type Output = Expr;
-            fn $method(self, rhs: i64) -> Expr {
                 Expr::Binary { op: BinaryOp::$op, lhs: Box::new(self.expr()), rhs: Box::new(rhs.into()) }
             }
         }
@@ -339,10 +306,6 @@ impl Expr {
         Expr::int(IntDType::I32, value)
     }
 
-    pub fn int64(value: i64) -> Expr {
-        Expr::int(IntDType::I64, value)
-    }
-
     pub fn index(value: usize) -> Expr {
         Expr::Index(value)
     }
@@ -355,8 +318,8 @@ impl Expr {
         Expr::BoolImm(value)
     }
 
-    pub fn cast(self, dtype: DataType) -> Expr {
-        Expr::Cast { dtype, value: Box::new(self) }
+    pub fn cast(self, vtype: impl Into<VarType>) -> Expr {
+        Expr::Cast { vtype: vtype.into(), value: Box::new(self) }
     }
 
     pub fn load(buffer: &Buffer, indices: impl IntoIterator<Item = impl Into<Expr>>) -> Expr {
@@ -464,13 +427,13 @@ impl Expr {
                 true_value: Box::new(true_value.substitute(map)),
                 false_value: Box::new(false_value.substitute(map)),
             },
-            Expr::Cast { dtype, value } => Expr::Cast { dtype: *dtype, value: Box::new(value.substitute(map)) },
+            Expr::Cast { vtype, value } => Expr::Cast { vtype: *vtype, value: Box::new(value.substitute(map)) },
         }
     }
 }
 
-pub fn cast(value: impl Into<Expr>, dtype: DataType) -> Expr {
-    value.into().cast(dtype)
+pub fn cast(value: impl Into<Expr>, vtype: impl Into<VarType>) -> Expr {
+    value.into().cast(vtype)
 }
 
 fn cmp(op: CmpOp, lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
@@ -544,10 +507,11 @@ pub fn ceildiv(lhs: impl Into<Expr>, rhs: impl Into<Expr>) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::{DType, VarType};
 
     #[test]
     fn expr_constructors() {
-        let i = Var::new("i", DataType::Index);
+        let i = Var::new("i", VarType::Index);
         assert_eq!(i.expr(), Expr::Var(i.id));
         assert_eq!(Expr::var(&i), Expr::Var(i.id));
         assert_eq!(Expr::int(IntDType::I32, 3), Expr::IntImm { dtype: IntDType::I32, value: 3 });
@@ -557,7 +521,7 @@ mod tests {
 
     #[test]
     fn convenience_constructors() {
-        let buffer = crate::ir::tir::Buffer::new("B", [4], DataType::Float32);
+        let buffer = crate::ir::tir::Buffer::new("B", [4], DType::F32);
         let i = Var::index("i");
         let load = Expr::load(&buffer, [&i]);
         assert!(matches!(load, Expr::BufferLoad { .. }));
@@ -577,8 +541,8 @@ mod tests {
 
     #[test]
     fn var_and_scalar_operators() {
-        let i = Var::new("i", DataType::Index);
-        let j = Var::new("j", DataType::Index);
+        let i = Var::new("i", VarType::Index);
+        let j = Var::new("j", VarType::Index);
 
         let index = &i * 32usize + &j;
         match index {

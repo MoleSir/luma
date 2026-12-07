@@ -483,7 +483,7 @@ message GraphProto {
 //
 // A serialized tensor value.
 message TensorProto {
-  enum DataType {
+  enum DType {
     UNDEFINED = 0;
     // Basic types.
     FLOAT = 1;   // float
@@ -529,7 +529,7 @@ message TensorProto {
   repeated int64 dims = 1;
 
   // The data type of the tensor.
-  // This field MUST have a valid TensorProto.DataType value
+  // This field MUST have a valid TensorProto.DType value
   int32 data_type = 2;
 
   // For very large tensors, we may want to store them in chunks, in which
@@ -683,7 +683,7 @@ message TypeProto {
 
   message Tensor {
     // This field MUST NOT have the value of UNDEFINED
-    // This field MUST have a valid TensorProto.DataType value
+    // This field MUST have a valid TensorProto.DType value
     // This field MUST be present for this version of the IR.
     int32 elem_type = 1;
     TensorShapeProto shape = 2;
@@ -698,7 +698,7 @@ message TypeProto {
 
   // map<K,V>
   message Map {
-    // This field MUST have a valid TensorProto.DataType value
+    // This field MUST have a valid TensorProto.DType value
     // This field MUST be present for this version of the IR.
     // This field MUST refer to an integral type ([U]INT{8|16|32|64}) or STRING
     int32 key_type = 1;
@@ -710,14 +710,14 @@ message TypeProto {
   message Optional {
     // The type and optional shape of the element wrapped.
     // This field MUST be present for this version of the IR.
-    // Possible values correspond to OptionalProto.DataType enum
+    // Possible values correspond to OptionalProto.DType enum
     TypeProto elem_type = 1;
   };
 
 
   message SparseTensor {
     // This field MUST NOT have the value of UNDEFINED
-    // This field MUST have a valid TensorProto.DataType value
+    // This field MUST have a valid TensorProto.DType value
     // This field MUST be present for this version of the IR.
     int32 elem_type = 1;
     TensorShapeProto shape = 2;

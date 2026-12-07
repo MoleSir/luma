@@ -66,16 +66,16 @@ fn value_name(id: usize) -> String {
     format!("%{}", id)
 }
 
-pub(crate) fn to_onnx_data_type(dtype: DType) -> tensor_proto::DataType {
+pub(crate) fn to_onnx_data_type(dtype: DType) -> tensor_proto::DType {
     match dtype {
-        DType::F32 => tensor_proto::DataType::Float,
-        DType::F64 => tensor_proto::DataType::Double,
-        DType::F16 => tensor_proto::DataType::Float16,
-        DType::BF16 => tensor_proto::DataType::Bfloat16,
-        DType::U32 => tensor_proto::DataType::Uint32,
-        DType::I32 => tensor_proto::DataType::Int32,
-        DType::U8 => tensor_proto::DataType::Uint8,
-        DType::Bool => tensor_proto::DataType::Bool,
+        DType::F32 => tensor_proto::DType::Float,
+        DType::F64 => tensor_proto::DType::Double,
+        DType::F16 => tensor_proto::DType::Float16,
+        DType::BF16 => tensor_proto::DType::Bfloat16,
+        DType::U32 => tensor_proto::DType::Uint32,
+        DType::I32 => tensor_proto::DType::I32,
+        DType::U8 => tensor_proto::DType::Uint8,
+        DType::Bool => tensor_proto::DType::Bool,
     }
 }
 

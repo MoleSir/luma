@@ -1,7 +1,7 @@
 use luma_cpu::Cpu;
 use luma_tensor::{DynTensor, Float, FloatDType, Tensor};
 use luma_tvm::{
-    ir::{DataType, tir},
+    ir::{DType, tir},
     runtime::{CompiledKernel, c::CCompiledKernel},
 };
 use std::time::Instant;
@@ -26,7 +26,9 @@ fn compile_and_run() -> anyhow::Result<()> {
     // Origin function
     let origin_func = tir_matmul_relu()?;
     let origin_exec = origin_func.compile::<CCompiledKernel>(&Default::default())?;
-    eval_time("origin", || { origin_exec.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()]).unwrap(); });
+    eval_time("origin", || {
+        origin_exec.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()]).unwrap();
+    });
     println!("");
 
     // Schedule
@@ -39,7 +41,9 @@ fn compile_and_run() -> anyhow::Result<()> {
         let c2 = out2.as_float().unwrap();
         println!("{} 检查: {}", format!("jfactor {}", jfactor), c1.allclose(c2, 1e-2, 1e-2)?);
 
-        eval_time(format!("jfactor {}", jfactor), || { exe.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()]).unwrap(); });   
+        eval_time(format!("jfactor {}", jfactor), || {
+            exe.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()]).unwrap();
+        });
         println!("");
     }
 
@@ -76,9 +80,9 @@ fn tir_matmul() -> anyhow::Result<tir::Function> {
     let mut builder = tir::FunctionBuilder::new("matmul");
 
     // tir 函数参数
-    let buf_a = builder.param("A", [128, 128], DataType::Float32);
-    let buf_b = builder.param("B", [128, 128], DataType::Float32);
-    let buf_c = builder.output_param("C", [128, 128], DataType::Float32);
+    let buf_a = builder.param("A", [128, 128], DType::F32);
+    let buf_b = builder.param("B", [128, 128], DType::F32);
+    let buf_c = builder.output_param("C", [128, 128], DType::F32);
 
     // body 部分
     let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
@@ -106,12 +110,12 @@ fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
     let mut builder = tir::FunctionBuilder::new("matmul");
 
     // tir 函数参数
-    let buf_a = builder.param("A", [128, 128], DataType::Float32);
-    let buf_b = builder.param("B", [128, 128], DataType::Float32);
-    let buf_c = builder.output_param("C", [128, 128], DataType::Float32);
+    let buf_a = builder.param("A", [128, 128], DType::F32);
+    let buf_b = builder.param("B", [128, 128], DType::F32);
+    let buf_c = builder.output_param("C", [128, 128], DType::F32);
 
     // 临时 buffer
-    let buf_y = builder.alloc_buffer("Y", [128, 128], DataType::Float32);
+    let buf_y = builder.alloc_buffer("Y", [128, 128], DType::F32);
 
     // body 部分
     let mm_body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {

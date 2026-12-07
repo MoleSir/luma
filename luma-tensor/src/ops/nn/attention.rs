@@ -23,9 +23,7 @@ impl NnOpDefault {
             return Err(crate::Error::Msg("scaled_dot_product_attention: incompatible q/k/v shapes".into()));
         }
         if hkv == 0 || hq % hkv != 0 {
-            return Err(crate::Error::Msg(
-                "scaled_dot_product_attention: q_heads must be a multiple of kv_heads".into(),
-            ));
+            return Err(crate::Error::Msg("scaled_dot_product_attention: q_heads must be a multiple of kv_heads".into()));
         }
         let group = hq / hkv;
 

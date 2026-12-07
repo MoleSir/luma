@@ -1,4 +1,4 @@
-use crate::ir::tir::DataType;
+use crate::ir::VarType;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -6,7 +6,7 @@ pub enum Error {
     Unsupported(String),
 
     #[error("dtype mismatch: {lhs:?} vs {rhs:?}")]
-    DTypeMismatch { lhs: DataType, rhs: DataType },
+    DTypeMismatch { lhs: VarType, rhs: VarType },
 
     #[error("index count mismatch for tensor `{tensor}`: expected {expected}, got {got}")]
     IndexCountMismatch { tensor: String, expected: usize, got: usize },

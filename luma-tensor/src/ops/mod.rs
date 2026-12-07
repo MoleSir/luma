@@ -10,6 +10,7 @@ mod arith;
 mod boolean;
 mod cast;
 pub mod construct;
+mod custom;
 mod display;
 mod indexer;
 mod matmul;
@@ -20,7 +21,6 @@ mod shape;
 mod shape_infer;
 mod to;
 mod transfer;
-mod custom;
 
 use boolean::PickDTypeKind;
 use cast::CastDTypeKind;
@@ -32,11 +32,11 @@ use numeric::NumericDTypeKind;
 use reduce::ReduceDTypeKind;
 use shape::ShapeDTypeKind;
 
-pub use indexer::{IndexOp, Indexer, Slice};
-pub use transfer::TransferDTypeKind;
-pub use custom::{CustomOp1, CustomOp2, CustomOp3, CustomOp, CustomOpError};
 use crate::{Bool, DTypeKind, Device, Float, Int, Tensor};
+pub use custom::{CustomOp, CustomOp1, CustomOp2, CustomOp3, CustomOpError};
+pub use indexer::{IndexOp, Indexer, Slice};
 pub use nn::NnOpDefault;
+pub use transfer::TransferDTypeKind;
 
 /// A node in the (implicit) computation graph: the operation that produced a
 /// `Float` tensor, holding `Arc` references to its inputs. Only `Float` tensors

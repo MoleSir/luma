@@ -1,5 +1,5 @@
-use std::str::Utf8Error;
 use crate::{DType, DTypeKindTag, Shape, ops::CustomOpError};
+use std::str::Utf8Error;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

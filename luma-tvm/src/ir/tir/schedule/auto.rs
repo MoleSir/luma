@@ -194,26 +194,26 @@ fn proper_divisor_at_most(len: usize, limit: usize) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::ir::te;
-    use crate::ir::tir::DataType;
+    use crate::ir::tir::DType;
     use crate::runtime::c::generate_c;
 
     fn add_func(size: usize) -> Function {
-        let a = te::placeholder(vec![size], DataType::Float32, "A").unwrap();
-        let b = te::placeholder(vec![size], DataType::Float32, "B").unwrap();
+        let a = te::placeholder(vec![size], DType::F32, "A").unwrap();
+        let b = te::placeholder(vec![size], DType::F32, "B").unwrap();
         let c = te::compute(vec![size], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
         te::lower(&c).unwrap()
     }
 
     fn matmul_func(size: usize) -> Function {
-        let a = te::placeholder(vec![size, size], DataType::Float32, "A").unwrap();
-        let b = te::placeholder(vec![size, size], DataType::Float32, "B").unwrap();
+        let a = te::placeholder(vec![size, size], DType::F32, "A").unwrap();
+        let b = te::placeholder(vec![size, size], DType::F32, "B").unwrap();
         let k = te::reduce_axis("k", size);
         let c = te::compute(vec![size, size], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
         te::lower(&c).unwrap()
     }
 
     fn reduce_func(rows: usize, cols: usize) -> Function {
-        let a = te::placeholder(vec![rows, cols], DataType::Float32, "A").unwrap();
+        let a = te::placeholder(vec![rows, cols], DType::F32, "A").unwrap();
         let k = te::reduce_axis("k", cols);
         let c = te::compute(vec![rows], "C", |axes| te::sum(a.at([&axes[0], &k.var]), k.clone())).unwrap();
         te::lower(&c).unwrap()

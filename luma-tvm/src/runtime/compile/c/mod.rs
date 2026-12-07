@@ -2,7 +2,7 @@ mod codegen;
 mod error;
 use super::CompiledKernel;
 use crate::ir::tir;
-use crate::ir::tir::{DataType, ParamKind};
+use crate::ir::tir::{DType, ParamKind};
 pub use codegen::{GenerateC, generate_c};
 pub use error::{CCompileError, CCompileResult};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
@@ -149,7 +149,7 @@ impl CompiledKernel for CCompiledKernel {
         // one output buffer must exist.
         for param in params {
             if let ParamKind::Scalar(var) = &param.kind {
-                return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.dtype });
+                return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.vtype });
             }
         }
         if !params.iter().any(|param| param.is_output()) {
@@ -170,8 +170,8 @@ impl CompiledKernel for CCompiledKernel {
             if arg.dtype() != expected {
                 return Err(CCompileError::InputDtype { index, expected, got: arg.dtype() });
             }
-            if arg.dims() != buffer.ty.shape.as_slice() {
-                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.clone(), got: arg.dims().to_vec() });
+            if arg.dims() != buffer.ty.shape.dims() {
+                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.dims().to_vec(), got: arg.dims().to_vec() });
             }
 
             if param.is_output() {
@@ -234,7 +234,7 @@ impl CCompiledKernel {
         let mut non_empty = Vec::new();
         for (index, param) in self.params().iter().enumerate() {
             if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
-                let numel = buffer.ty.num_elements();
+                let numel = buffer.ty.element_count();
                 if numel == 0 {
                     continue;
                 }
@@ -288,11 +288,11 @@ impl CCompiledKernel {
 //                      utils
 // ===================================================================================================== //
 
-fn data_to_dtype(dtype: DataType) -> CCompileResult<luma_tensor::DType> {
+fn data_to_dtype(dtype: DType) -> CCompileResult<luma_tensor::DType> {
     match dtype {
-        DataType::Float32 => Ok(luma_tensor::DType::F32),
-        DataType::Int32 => Ok(luma_tensor::DType::I32),
-        DataType::Bool => Ok(luma_tensor::DType::Bool),
+        DType::F32 => Ok(luma_tensor::DType::F32),
+        DType::I32 => Ok(luma_tensor::DType::I32),
+        DType::Bool => Ok(luma_tensor::DType::Bool),
         other => Err(CCompileError::UnsupportedDtype(other)),
     }
 }
@@ -384,7 +384,7 @@ fn prepare_argument<'a>(tensor: &'a DynTensor<Cpu>, writable: bool) -> CCompileR
 mod tests {
     use super::*;
     use crate::ir::tir::stmt::seq;
-    use crate::ir::tir::{DataType, FunctionBuilder, grid};
+    use crate::ir::tir::{DType, FunctionBuilder, grid};
 
     #[test]
     fn function_builder_alloc_buffer_is_flagged_when_undeclared() {
@@ -392,8 +392,8 @@ mod tests {
         use crate::ir::tir::Buffer;
 
         let mut builder = FunctionBuilder::new("main");
-        let a = builder.output_param("A", [4], DataType::Float32);
-        let ghost = Buffer::new("ghost", [4], DataType::Float32);
+        let a = builder.output_param("A", [4], DType::F32);
+        let ghost = Buffer::new("ghost", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| {
             let first = a.store([i], 1.0f32);
             let second = ghost.store([i], 2.0f32);

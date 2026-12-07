@@ -1,5 +1,6 @@
 use crate::{
-    BinaryOp, Bool, CustomOp, CustomOp1, CustomOp2, CustomOp3, DTypeKind, Device, Float, FloatUnaryOp, Int, Op, ReduceOp, Tensor, TensorId, TensorImpl, UnaryOp, is_grad_enabled
+    BinaryOp, Bool, CustomOp, CustomOp1, CustomOp2, CustomOp3, DTypeKind, Device, Float, FloatUnaryOp, Int, Op, ReduceOp, Tensor, TensorId,
+    TensorImpl, UnaryOp, is_grad_enabled,
 };
 use std::sync::{Arc, RwLock};
 
@@ -193,8 +194,15 @@ impl<D: Device> FloatMeta<D> {
         Self::record(arg1.requires_grad() || arg2.requires_grad(), || Op::CustomOp2(arg1.clone(), arg2.clone(), op))
     }
 
-    pub fn on_custom_op3(arg1: &Tensor<D, Float>, arg2: &Tensor<D, Float>, arg3: &Tensor<D, Float>, op: Box<dyn CustomOp3<D> + Send + Sync>) -> Self {
-        Self::record(arg1.requires_grad() || arg2.requires_grad() || arg3.requires_grad(), || Op::CustomOp3(arg1.clone(), arg2.clone(), arg3.clone(), op))
+    pub fn on_custom_op3(
+        arg1: &Tensor<D, Float>,
+        arg2: &Tensor<D, Float>,
+        arg3: &Tensor<D, Float>,
+        op: Box<dyn CustomOp3<D> + Send + Sync>,
+    ) -> Self {
+        Self::record(arg1.requires_grad() || arg2.requires_grad() || arg3.requires_grad(), || {
+            Op::CustomOp3(arg1.clone(), arg2.clone(), arg3.clone(), op)
+        })
     }
 
     pub fn on_custom_op(args: &[Tensor<D, Float>], op: Box<dyn CustomOp<D> + Send + Sync>) -> Self {
@@ -330,7 +338,12 @@ impl<D: Device> TensorMeta<D, Float> for FloatMeta<D> {
         FloatMeta::on_custom_op2(arg1, arg2, op)
     }
 
-    fn on_custom_op3(arg1: &Tensor<D, Float>, arg2: &Tensor<D, Float>, arg3: &Tensor<D, Float>, op: Box<dyn CustomOp3<D> + Send + Sync>) -> Self {
+    fn on_custom_op3(
+        arg1: &Tensor<D, Float>,
+        arg2: &Tensor<D, Float>,
+        arg3: &Tensor<D, Float>,
+        op: Box<dyn CustomOp3<D> + Send + Sync>,
+    ) -> Self {
         FloatMeta::on_custom_op3(arg1, arg2, arg3, op)
     }
 

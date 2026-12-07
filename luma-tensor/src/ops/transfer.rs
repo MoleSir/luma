@@ -1,6 +1,6 @@
-use std::any::TypeId;
 use crate::ops::construct::BytesDTypeKind;
 use crate::{Bool, DTypeKind, Device, Float, Int, Tensor};
+use std::any::TypeId;
 
 // ============================================================================
 //    TransferDTypeKind: kind dispatch for `to_device`

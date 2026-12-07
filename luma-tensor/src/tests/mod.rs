@@ -11,8 +11,8 @@
 //! ```
 #![allow(dead_code)]
 
-use crate::dtype::{BoolDType, FloatDType, IntDType};
 use crate::Device;
+use crate::dtype::{BoolDType, FloatDType, IntDType};
 use crate::{Bool, Int, Shape, Tensor};
 
 pub mod boolean;

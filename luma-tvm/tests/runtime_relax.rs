@@ -6,7 +6,7 @@ use luma_tvm::ir::TensorType;
 use luma_tvm::ir::relax::{FuncBuilder, ValueType};
 use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
-use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, grid};
+use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, grid};
 use luma_tvm::module::Module;
 use luma_tvm::runtime::ModuleRuntime;
 use luma_tvm::runtime::c::CCompiledKernel;
@@ -26,14 +26,14 @@ fn f32_values(tensor: &DynTensor<Cpu>) -> Vec<f32> {
 }
 
 fn add_tir() -> Function {
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
 fn add_module() -> Module {
-    let out = TensorType::new([4], DataType::Float32);
+    let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
     let add_id = module.add_tir("add", add_tir()).unwrap();
 
@@ -63,8 +63,8 @@ fn executes_relax_call_tir() {
 }
 
 fn nested_call_module() -> Module {
-    let ty = ValueType::tensor([4], DataType::Float32);
-    let out = TensorType::new([4], DataType::Float32);
+    let ty = ValueType::tensor([4], DType::F32);
+    let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
     let add_id = module.add_tir("add", add_tir()).unwrap();
 
@@ -118,15 +118,15 @@ fn executes_tir_entry() {
 
 fn two_output_tir() -> Function {
     let mut builder = FunctionBuilder::new("two");
-    let a = builder.param("A", [4], DataType::Float32);
-    let c = builder.output_param("C", [4], DataType::Float32);
-    let d = builder.output_param("D", [4], DataType::Float32);
+    let a = builder.param("A", [4], DType::F32);
+    let c = builder.output_param("C", [4], DType::F32);
+    let d = builder.output_param("D", [4], DType::F32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
     builder.finish(body)
 }
 
 fn multi_output_module() -> Module {
-    let out = TensorType::new([4], DataType::Float32);
+    let out = TensorType::new([4], DType::F32);
     let mut module = Module::new();
     let two_id = module.add_tir("two", two_output_tir()).unwrap();
 

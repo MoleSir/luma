@@ -210,19 +210,19 @@ fn check_cycles(edges: &HashMap<FuncId, Vec<FuncId>>) -> ModuleResult<()> {
 mod tests {
     use super::*;
     use crate::ir::relax::{Binding, FuncBuilder, Function as RelaxFunction, Value};
-    use crate::ir::tir::{self, DataType, FunctionBuilder, grid};
+    use crate::ir::tir::{self, DType, FunctionBuilder, grid};
     use crate::ir::{FuncId, TensorType};
     use crate::module::ModuleFunc;
 
     fn tensor_ty() -> ValueType {
-        ValueType::tensor([4], DataType::Float32)
+        ValueType::tensor([4], DType::F32)
     }
 
     fn add_tir() -> tir::Function {
         let mut builder = FunctionBuilder::new("add");
-        let a = builder.param("A", [4], DataType::Float32);
-        let b = builder.param("B", [4], DataType::Float32);
-        let c = builder.output_param("C", [4], DataType::Float32);
+        let a = builder.param("A", [4], DType::F32);
+        let b = builder.param("B", [4], DType::F32);
+        let c = builder.output_param("C", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
         builder.finish(body)
     }
@@ -231,7 +231,7 @@ mod tests {
         let mut builder = FuncBuilder::new("main", tensor_ty());
         let x = builder.param("x", tensor_ty());
         let y = builder.param("y", tensor_ty());
-        let out = TensorType::new([4], DataType::Float32);
+        let out = TensorType::new([4], DType::F32);
         let z = builder.call_tir("z", add, [x, y], vec![out]).unwrap();
         builder.ret(z);
         builder.build().unwrap()
@@ -281,7 +281,7 @@ mod tests {
         let add = module.add_tir("add", add_tir()).unwrap();
         let mut builder = FuncBuilder::new("main", tensor_ty());
         let x = builder.param("x", tensor_ty());
-        let z = builder.call_tir("z", add, [x], vec![TensorType::new([4], DataType::Float32)]).unwrap();
+        let z = builder.call_tir("z", add, [x], vec![TensorType::new([4], DType::F32)]).unwrap();
         builder.ret(z);
         let main = module.add_relax("main", builder.build().unwrap()).unwrap();
         module.set_entry(main).unwrap();
@@ -293,9 +293,9 @@ mod tests {
         let mut module = Module::new();
         let add = module.add_tir("add", add_tir()).unwrap();
         let mut builder = FuncBuilder::new("main", tensor_ty());
-        let x = builder.param("x", ValueType::tensor([2], DataType::Float32));
+        let x = builder.param("x", ValueType::tensor([2], DType::F32));
         let y = builder.param("y", tensor_ty());
-        let z = builder.call_tir("z", add, [x, y], vec![TensorType::new([4], DataType::Float32)]).unwrap();
+        let z = builder.call_tir("z", add, [x, y], vec![TensorType::new([4], DType::F32)]).unwrap();
         builder.ret(z);
         let main = module.add_relax("main", builder.build().unwrap()).unwrap();
         module.set_entry(main).unwrap();

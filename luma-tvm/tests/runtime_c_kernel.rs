@@ -1,29 +1,29 @@
 mod common;
-use luma_tvm::ir::te;
 use luma_tvm::ir::tir::stmt::seq;
-use luma_tvm::ir::tir::{DataType, Function, FunctionBuilder, Schedule, grid};
+use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, Schedule, grid};
+use luma_tvm::ir::{VarType, te};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::{CCompileError, CCompiledKernel};
 use std::ffi::c_void;
 
 fn elementwise() -> Function {
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
 fn matmul() -> Function {
-    let a = te::placeholder(vec![2, 3], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![3, 2], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![2, 3], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![3, 2], DType::F32, "B").unwrap();
     let k = te::reduce_axis("k", 3);
     let c = te::compute(vec![2, 2], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
     te::lower(&c).unwrap()
 }
 
 fn chain() -> Function {
-    let a = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![4], DataType::Float32, "B").unwrap();
+    let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
+    let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     let d = te::compute(vec![4], "D", |axes| c.at([&axes[0]]) * a.at([&axes[0]])).unwrap();
     te::lower(&d).unwrap()
@@ -139,7 +139,7 @@ fn invoke_raw_rejects_null_and_aliased_buffers() {
 #[test]
 fn zero_sized_buffers_are_allowed() {
     require_cc!();
-    let a = te::placeholder(vec![0], DataType::Float32, "A").unwrap();
+    let a = te::placeholder(vec![0], DType::F32, "A").unwrap();
     let c = te::compute(vec![0], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
     let kernel = CCompiledKernel::compile(&te::lower(&c).unwrap(), &Default::default()).unwrap();
 
@@ -151,9 +151,9 @@ fn zero_sized_buffers_are_allowed() {
 fn multiple_outputs_follow_param_order() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.param("A", [4], DataType::Float32);
-    let c = builder.output_param("C", [4], DataType::Float32);
-    let d = builder.output_param("D", [4], DataType::Float32);
+    let a = builder.param("A", [4], DType::F32);
+    let c = builder.output_param("C", [4], DType::F32);
+    let d = builder.output_param("D", [4], DType::F32);
     let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
     let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
 
@@ -170,8 +170,8 @@ fn multiple_outputs_follow_param_order() {
 fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
     let mut builder = FunctionBuilder::new("main");
-    let a = builder.output_param("A", [4], DataType::Float32);
-    let n = builder.scalar_param("n", DataType::Index);
+    let a = builder.output_param("A", [4], DType::F32);
+    let n = builder.scalar_param("n", VarType::Index);
     let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let kernel = CCompiledKernel::compile(&builder.finish(body), &Default::default()).unwrap();
 

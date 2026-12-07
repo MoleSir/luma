@@ -33,11 +33,7 @@ impl NnOpDefault {
         dim: usize,
         keepdim: bool,
     ) -> Result<Tensor<D, Float>> {
-        let (y, grad) = if keepdim {
-            (y.clone(), grad.clone())
-        } else {
-            (y.unsqueeze(dim)?, grad.unsqueeze(dim)?)
-        };
+        let (y, grad) = if keepdim { (y.clone(), grad.clone()) } else { (y.unsqueeze(dim)?, grad.unsqueeze(dim)?) };
         let gy = grad.mul(&y)?;
         let s = gy.sum_keepdim(dim)?;
         y.mul(&grad.sub(&s.broadcast_as(grad.shape().clone())?)?)

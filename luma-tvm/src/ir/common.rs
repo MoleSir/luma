@@ -1,76 +1,40 @@
 use crate::id::define_id;
-use std::fmt;
+pub use luma_tensor::Shape;
+pub use luma_tensor::{CmpOp, DType, FloatDType, FloatUnaryOp, IntDType};
 
 define_id!(FuncId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DataType {
-    Bool,
-    Int32,
-    Int64,
-    /// The index type (i64): loop variables, block axes and index math.
+pub enum VarType {
+    Data(DType),
     Index,
-    Float16,
-    Float32,
-    /// An opaque pointer/handle scalar type.
-    Handle,
 }
 
-/// Integer types allowed on an `IntImm`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum IntDType {
-    I32,
-    I64,
+impl From<DType> for VarType {
+    fn from(dtype: DType) -> Self {
+        VarType::Data(dtype)
+    }
 }
 
-/// Float types allowed on a `FloatImm`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FloatDType {
-    F16,
-    F32,
+impl From<IntDType> for VarType {
+    fn from(dtype: IntDType) -> Self {
+        VarType::Data(dtype.into())
+    }
 }
 
-impl IntDType {
-    pub fn to_data_type(self) -> DataType {
+impl From<FloatDType> for VarType {
+    fn from(dtype: FloatDType) -> Self {
+        VarType::Data(dtype.into())
+    }
+}
+
+impl VarType {
+    pub fn as_data(self) -> Option<DType> {
         match self {
-            IntDType::I32 => DataType::Int32,
-            IntDType::I64 => DataType::Int64,
+            VarType::Data(dtype) => Some(dtype),
+            VarType::Index => None,
         }
     }
-}
-
-impl FloatDType {
-    pub fn to_data_type(self) -> DataType {
-        match self {
-            FloatDType::F16 => DataType::Float16,
-            FloatDType::F32 => DataType::Float32,
-        }
-    }
-}
-
-impl fmt::Display for DataType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            DataType::Bool => "bool",
-            DataType::Int32 => "int32",
-            DataType::Int64 => "int64",
-            DataType::Index => "index",
-            DataType::Float16 => "float16",
-            DataType::Float32 => "float32",
-            DataType::Handle => "handle",
-        };
-        f.write_str(name)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CmpOp {
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
 }
 
 /// Shared by TIR and TE expressions.
@@ -92,58 +56,6 @@ pub enum BinaryOp {
     Xor,
 }
 
-/// Float-only unary operations shared by TIR and TE expressions.
-///
-/// Kept separate from [`UnaryOp`] because [`FloatUnaryOp::LeakyRelu`] carries a
-/// scalar parameter. The operand and result dtypes are the same.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FloatUnaryOp {
-    Exp,
-    Ln,
-    Sin,
-    Cos,
-    Tanh,
-    Sqr,
-    Sqrt,
-    Recip,
-    Gelu,
-    GeluErf,
-    Erf,
-    Relu,
-    LeakyRelu(f64),
-    Silu,
-    Sigmoid,
-    Floor,
-    Ceil,
-    Round,
-}
-
-impl FloatUnaryOp {
-    /// TVMScript-facing intrinsic name used by the TIR printer.
-    pub fn intrinsic_name(self) -> &'static str {
-        match self {
-            FloatUnaryOp::Exp => "exp",
-            FloatUnaryOp::Ln => "log",
-            FloatUnaryOp::Sin => "sin",
-            FloatUnaryOp::Cos => "cos",
-            FloatUnaryOp::Tanh => "tanh",
-            FloatUnaryOp::Sqr => "square",
-            FloatUnaryOp::Sqrt => "sqrt",
-            FloatUnaryOp::Recip => "reciprocal",
-            FloatUnaryOp::Gelu => "gelu",
-            FloatUnaryOp::GeluErf => "gelu_erf",
-            FloatUnaryOp::Erf => "erf",
-            FloatUnaryOp::Relu => "relu",
-            FloatUnaryOp::LeakyRelu(_) => "leaky_relu",
-            FloatUnaryOp::Silu => "silu",
-            FloatUnaryOp::Sigmoid => "sigmoid",
-            FloatUnaryOp::Floor => "floor",
-            FloatUnaryOp::Ceil => "ceil",
-            FloatUnaryOp::Round => "round",
-        }
-    }
-}
-
 /// Shared by TIR and TE expressions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UnaryOp {
@@ -159,22 +71,21 @@ pub enum UnaryOp {
 /// `Value`. The tensor type itself contains no storage or layout information.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TensorType {
-    pub shape: Vec<usize>,
-    pub dtype: DataType,
+    pub shape: Shape,
+    pub dtype: DType,
 }
 
 impl TensorType {
-    pub fn new(shape: impl Into<Vec<usize>>, dtype: DataType) -> Self {
+    pub fn new(shape: impl Into<Shape>, dtype: DType) -> Self {
         Self { shape: shape.into(), dtype }
     }
 
     pub fn rank(&self) -> usize {
-        self.shape.len()
+        self.shape.rank()
     }
 
-    /// Number of elements
-    pub fn num_elements(&self) -> usize {
-        self.shape.iter().product()
+    pub fn element_count(&self) -> usize {
+        self.shape.element_count()
     }
 }
 

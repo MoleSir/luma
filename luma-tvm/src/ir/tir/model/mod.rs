@@ -2,8 +2,12 @@ pub mod buffer;
 pub mod expr;
 pub mod stmt;
 pub mod var;
-pub use crate::ir::{AttrValue, BinaryOp, CmpOp, DataType, FloatDType, FloatUnaryOp, IntDType, TensorType, UnaryOp};
-use crate::{id::define_id, ir::tir, runtime::CompiledKernel};
+pub use crate::ir::{AttrValue, BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, TensorType, UnaryOp};
+use crate::{
+    id::define_id,
+    ir::{VarType, tir},
+    runtime::CompiledKernel,
+};
 pub use expr::*;
 use std::collections::HashMap;
 
@@ -18,12 +22,12 @@ define_id!(BufferId);
 pub struct Var {
     pub id: VarId,
     pub name: String,
-    pub dtype: DataType,
+    pub vtype: VarType,
 }
 
 impl Var {
-    pub fn new(name: impl Into<String>, dtype: DataType) -> Self {
-        Self { id: VarId::new(), name: name.into(), dtype }
+    pub fn new(name: impl Into<String>, vtype: impl Into<VarType>) -> Self {
+        Self { id: VarId::new(), name: name.into(), vtype: vtype.into() }
     }
 }
 
@@ -70,7 +74,7 @@ pub enum Expr {
         false_value: Box<Expr>,
     },
     Cast {
-        dtype: DataType,
+        vtype: VarType,
         value: Box<Expr>,
     },
 }

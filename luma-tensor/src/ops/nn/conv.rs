@@ -18,9 +18,7 @@ impl NnOpDefault {
         let (n, c_in, h, w) = x.dims4()?;
         let (c_out, c_w, kh, kw) = weight.dims4()?;
         if c_w != c_in {
-            return Err(crate::Error::Msg(format!(
-                "conv2d: weight has {c_w} input channels, expected {c_in}"
-            )));
+            return Err(crate::Error::Msg(format!("conv2d: weight has {c_w} input channels, expected {c_in}")));
         }
         let h_out = out_size(h, padding.0, dilation.0, kh, stride.0, "conv2d")?;
         let w_out = out_size(w, padding.1, dilation.1, kw, stride.1, "conv2d")?;
@@ -31,20 +29,10 @@ impl NnOpDefault {
         let l = h_out * w_out;
 
         // Flatten the kernel in im2col order: (C_out, kH, kW, C_in).
-        let w_flat = weight
-            .permute([0usize, 2, 3, 1])?
-            .contiguous()?
-            .reshape((c_out, k))?;
+        let w_flat = weight.permute([0usize, 2, 3, 1])?.contiguous()?.reshape((c_out, k))?;
 
-        let out = patches
-            .contiguous()?
-            .reshape((n * l, k))?
-            .matmul(&w_flat.transpose(0, 1)?)?
-            .reshape((n, l, c_out))?;
-        let mut out = out
-            .transpose(1, 2)?
-            .contiguous()?
-            .reshape((n, c_out, h_out, w_out))?;
+        let out = patches.contiguous()?.reshape((n * l, k))?.matmul(&w_flat.transpose(0, 1)?)?.reshape((n, l, c_out))?;
+        let mut out = out.transpose(1, 2)?.contiguous()?.reshape((n, c_out, h_out, w_out))?;
 
         if let Some(bias) = bias {
             out = out.broadcast_add(&bias.reshape((1, c_out, 1, 1))?)?;
@@ -76,35 +64,20 @@ impl NnOpDefault {
 
         let x_pad = pad2d(x, padding.0, padding.1)?;
         let patches = im2col(&x_pad, kh, kw, stride, dilation, h_out, w_out)?; // (N,L,K)
-        let w_flat = weight
-            .permute([0usize, 2, 3, 1])?
-            .contiguous()?
-            .reshape((c_out, k))?;
+        let w_flat = weight.permute([0usize, 2, 3, 1])?.contiguous()?.reshape((c_out, k))?;
 
-        let g = grad
-            .contiguous()?
-            .reshape((n, c_out, l))?
-            .transpose(1, 2)?
-            .contiguous()?
-            .reshape((n * l, c_out))?;
+        let g = grad.contiguous()?.reshape((n, c_out, l))?.transpose(1, 2)?.contiguous()?.reshape((n * l, c_out))?;
         let p = patches.contiguous()?.reshape((n * l, k))?;
 
         let dweight_flat = g.transpose(0, 1)?.matmul(&p)?; // (C_out, K)
-        let dweight = dweight_flat
-            .reshape((c_out, kh, kw, c_in))?
-            .permute([0usize, 3, 1, 2])?
-            .contiguous()?;
+        let dweight = dweight_flat.reshape((c_out, kh, kw, c_in))?.permute([0usize, 3, 1, 2])?.contiguous()?;
 
         let dpatches = g.matmul(&w_flat)?.reshape((n, l, k))?;
         let dx_pad = Tensor::<D, Float>::zeros(x_pad.shape().clone(), (x.device(), x.dtype()))?;
         for i in 0..kh {
             for j in 0..kw {
                 let t = i * kw + j;
-                let d = dpatches
-                    .narrow(2, t * c_in, c_in)?
-                    .transpose(1, 2)?
-                    .contiguous()?
-                    .reshape((n, c_in, h_out, w_out))?;
+                let d = dpatches.narrow(2, t * c_in, c_in)?.transpose(1, 2)?.contiguous()?.reshape((n, c_in, h_out, w_out))?;
                 let h0 = i * dilation.0;
                 let w0 = j * dilation.1;
                 let h1 = h0 + stride.0 * (h_out - 1) + 1;
@@ -117,10 +90,7 @@ impl NnOpDefault {
         let dx = if padding.0 == 0 && padding.1 == 0 {
             dx_pad
         } else {
-            dx_pad
-                .slice(2, padding.0, padding.0 + h, 1)?
-                .slice(3, padding.1, padding.1 + w, 1)?
-                .contiguous()?
+            dx_pad.slice(2, padding.0, padding.0 + h, 1)?.slice(3, padding.1, padding.1 + w, 1)?.contiguous()?
         };
 
         let dbias = match bias {
@@ -181,10 +151,7 @@ fn im2col<D: Device>(
             let h1 = h0 + stride.0 * (h_out - 1) + 1;
             let w1 = w0 + stride.1 * (w_out - 1) + 1;
             let v = x_pad.slice(2, h0, h1, stride.0)?.slice(3, w0, w1, stride.1)?;
-            let v = v
-                .contiguous()?
-                .reshape((n, c, h_out * w_out))?
-                .transpose(1, 2)?;
+            let v = v.contiguous()?.reshape((n, c, h_out * w_out))?.transpose(1, 2)?;
             cols.push(v);
         }
     }

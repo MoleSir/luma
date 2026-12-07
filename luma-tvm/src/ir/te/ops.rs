@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
 use crate::ir::tir::Var;
-use crate::ir::{BinaryOp, CmpOp, DataType, FloatUnaryOp, UnaryOp};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
 
@@ -10,7 +10,7 @@ fn unique_name(prefix: &str) -> String {
     format!("{prefix}_{}", NEXT_NAME.fetch_add(1, Ordering::Relaxed))
 }
 
-pub fn matmul_kernel(m: usize, n: usize, k: usize, dtype: DataType) -> Result<Tensor> {
+pub fn matmul_kernel(m: usize, n: usize, k: usize, dtype: DType) -> Result<Tensor> {
     let a = te::placeholder([m, k], dtype, unique_name("A"))?;
     let b = te::placeholder([k, n], dtype, unique_name("B"))?;
     let iter_k = te::reduce_axis("k", k);
@@ -43,7 +43,7 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor> {
         )));
     }
     if a.dtype()? != b.dtype()? {
-        return Err(te::Error::DTypeMismatch { lhs: a.dtype()?, rhs: b.dtype()? });
+        return Err(te::Error::DTypeMismatch { lhs: a.dtype()?.into(), rhs: b.dtype()?.into() });
     }
 
     let mut out_shape = a_shape[..rank - 2].to_vec();
@@ -239,9 +239,9 @@ where
 pub fn binary(a: &Tensor, b: &Tensor, op: BinaryOp) -> Result<Tensor> {
     same_shape(a, b)?;
     if matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Xor) {
-        let bool_ty = DataType::Bool;
+        let bool_ty = DType::Bool;
         if a.dtype()? != bool_ty || b.dtype()? != bool_ty {
-            return Err(te::Error::DTypeMismatch { lhs: a.dtype()?, rhs: b.dtype()? });
+            return Err(te::Error::DTypeMismatch { lhs: a.dtype()?.into(), rhs: b.dtype()?.into() });
         }
     }
     let shape = a.shape().to_vec();
@@ -269,8 +269,8 @@ pub fn unary(a: &Tensor, op: UnaryOp) -> Result<Tensor> {
 /// Elementwise float unary op.
 pub fn float_unary(a: &Tensor, op: FloatUnaryOp) -> Result<Tensor> {
     let dtype = a.dtype()?;
-    if !matches!(dtype, DataType::Float16 | DataType::Float32) {
-        return Err(te::Error::Unsupported(format!("float unary requires a float input, got {dtype}")));
+    if !dtype.is_float() {
+        return Err(te::Error::Unsupported(format!("float unary requires a float input, got {dtype:?}")));
     }
     unary(a, UnaryOp::Float(op))
 }
@@ -289,7 +289,7 @@ pub fn cmp_scalar(a: &Tensor, scalar: impl Into<Expr>, op: CmpOp) -> Result<Tens
 }
 
 /// Elementwise cast to `dtype`.
-pub fn cast(a: &Tensor, dtype: DataType) -> Result<Tensor> {
+pub fn cast(a: &Tensor, dtype: DType) -> Result<Tensor> {
     let shape = a.shape().to_vec();
     te::compute(shape, unique_name("cast"), |axes| a.at(axes).cast(dtype))
 }
@@ -323,7 +323,7 @@ mod tests {
     use super::*;
 
     fn f32_tensor(shape: [usize; 2]) -> Tensor {
-        te::placeholder(shape, DataType::Float32, unique_name("test")).unwrap()
+        te::placeholder(shape, DType::F32, unique_name("test")).unwrap()
     }
 
     #[test]
@@ -332,7 +332,7 @@ mod tests {
         let b = f32_tensor([2, 3]);
         let c = binary(&a, &b, BinaryOp::Add).unwrap();
         assert_eq!(c.shape(), &[2, 3]);
-        assert_eq!(c.dtype().unwrap(), DataType::Float32);
+        assert_eq!(c.dtype().unwrap(), DType::F32);
     }
 
     #[test]
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(c.shape(), &[2, 3]);
 
         let mask = cmp_scalar(&a, 0.0f32, CmpOp::Gt).unwrap();
-        assert_eq!(mask.dtype().unwrap(), DataType::Bool);
+        assert_eq!(mask.dtype().unwrap(), DType::Bool);
     }
 
     #[test]
@@ -350,9 +350,9 @@ mod tests {
         let a = f32_tensor([2, 3]);
         let relu = float_unary(&a, FloatUnaryOp::Relu).unwrap();
         assert_eq!(relu.shape(), &[2, 3]);
-        assert_eq!(relu.dtype().unwrap(), DataType::Float32);
+        assert_eq!(relu.dtype().unwrap(), DType::F32);
 
-        let i = te::placeholder([2, 3], DataType::Int32, unique_name("int")).unwrap();
+        let i = te::placeholder([2, 3], DType::I32, unique_name("int")).unwrap();
         assert!(matches!(float_unary(&i, FloatUnaryOp::Relu), Err(te::Error::Unsupported(_))));
     }
 
@@ -364,9 +364,9 @@ mod tests {
         let mask_b = cmp_scalar(&b, 0.0f32, CmpOp::Lt).unwrap();
 
         let combined = and(&mask_a, &mask_b).unwrap();
-        assert_eq!(combined.dtype().unwrap(), DataType::Bool);
-        assert_eq!(not(&combined).unwrap().dtype().unwrap(), DataType::Bool);
-        assert_eq!(cast(&a, DataType::Int32).unwrap().dtype().unwrap(), DataType::Int32);
+        assert_eq!(combined.dtype().unwrap(), DType::Bool);
+        assert_eq!(not(&combined).unwrap().dtype().unwrap(), DType::Bool);
+        assert_eq!(cast(&a, DType::I32).unwrap().dtype().unwrap(), DType::I32);
     }
 
     #[test]
@@ -378,12 +378,12 @@ mod tests {
 
     #[test]
     fn matmul_and_reduce_build_tensors() {
-        let a = te::placeholder([2, 3], DataType::Float32, unique_name("a")).unwrap();
-        let b = te::placeholder([3, 4], DataType::Float32, unique_name("b")).unwrap();
+        let a = te::placeholder([2, 3], DType::F32, unique_name("a")).unwrap();
+        let b = te::placeholder([3, 4], DType::F32, unique_name("b")).unwrap();
 
         let c = matmul(&a, &b).unwrap();
         assert_eq!(c.shape(), &[2, 4]);
-        assert_eq!(c.dtype().unwrap(), DataType::Float32);
+        assert_eq!(c.dtype().unwrap(), DType::F32);
 
         let reduced = reduce(&c, ReduceKind::Sum, 1, false).unwrap();
         assert_eq!(reduced.shape(), &[2]);
@@ -394,26 +394,26 @@ mod tests {
 
     #[test]
     fn batched_matmul_builds_tensor() {
-        let a = te::placeholder([2, 3, 4], DataType::Float32, unique_name("a")).unwrap();
-        let b = te::placeholder([2, 4, 5], DataType::Float32, unique_name("b")).unwrap();
+        let a = te::placeholder([2, 3, 4], DType::F32, unique_name("a")).unwrap();
+        let b = te::placeholder([2, 4, 5], DType::F32, unique_name("b")).unwrap();
 
         let c = matmul(&a, &b).unwrap();
         assert_eq!(c.shape(), &[2, 3, 5]);
-        assert_eq!(c.dtype().unwrap(), DataType::Float32);
+        assert_eq!(c.dtype().unwrap(), DType::F32);
     }
 
     #[test]
     fn view_ops_build_tensors() {
-        let a = te::placeholder([2, 3], DataType::Float32, unique_name("a")).unwrap();
+        let a = te::placeholder([2, 3], DType::F32, unique_name("a")).unwrap();
         assert_eq!(reshape(&a, [3, 2]).unwrap().shape(), &[3, 2]);
         assert_eq!(transpose(&a, 0, 1).unwrap().shape(), &[3, 2]);
         assert_eq!(permute(&a, &[1, 0]).unwrap().shape(), &[3, 2]);
 
-        let bias = te::placeholder([3], DataType::Float32, unique_name("bias")).unwrap();
+        let bias = te::placeholder([3], DType::F32, unique_name("bias")).unwrap();
         assert_eq!(broadcast(&bias, [2, 3]).unwrap().shape(), &[2, 3]);
         assert_eq!(unsqueeze(&bias, 0).unwrap().shape(), &[1, 3]);
 
-        let singleton = te::placeholder([1, 3], DataType::Float32, unique_name("singleton")).unwrap();
+        let singleton = te::placeholder([1, 3], DType::F32, unique_name("singleton")).unwrap();
         assert_eq!(squeeze(&singleton, 0).unwrap().shape(), &[3]);
     }
 }

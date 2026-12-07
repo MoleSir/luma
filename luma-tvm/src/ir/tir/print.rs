@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::ir::VarType;
 use crate::ir::tir::{
-    AttrValue, BinaryOp, BufferId, CmpOp, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId,
+    AttrValue, BinaryOp, BufferId, CmpOp, DType, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId,
 };
 
 // Expression precedence, from loosest to tightest.
@@ -117,7 +118,7 @@ impl Printer {
                 UnaryOp::Float(FloatUnaryOp::LeakyRelu(slope)) => {
                     (format!("T.leaky_relu({}, {slope:?})", self.expr_at(value, 0)), PREC_ATOM)
                 }
-                UnaryOp::Float(op) => (format!("T.{}({})", op.intrinsic_name(), self.expr_at(value, 0)), PREC_ATOM),
+                UnaryOp::Float(op) => (format!("T.{}({})", float_unary_name(*op), self.expr_at(value, 0)), PREC_ATOM),
             },
             Expr::Cmp { op, lhs, rhs } => {
                 let op = match op {
@@ -134,7 +135,7 @@ impl Printer {
                 format!("T.if_then_else({}, {}, {})", self.expr_at(cond, 0), self.expr_at(true_value, 0), self.expr_at(false_value, 0)),
                 PREC_ATOM,
             ),
-            Expr::Cast { dtype, value } => (format!("T.cast({}, \"{}\")", self.expr_at(value, 0), dtype), PREC_ATOM),
+            Expr::Cast { vtype, value } => (format!("T.cast({}, \"{}\")", self.expr_at(value, 0), vtype_name(*vtype)), PREC_ATOM),
         };
 
         if prec < parent_prec { format!("({text})") } else { text }
@@ -245,13 +246,56 @@ impl fmt::Display for Function {
                 write!(f, ", ")?;
             }
             match &param.kind {
-                ParamKind::Scalar(var) => write!(f, "{}: T.{}", printer.var_name(var.id), var.dtype)?,
+                ParamKind::Scalar(var) => write!(f, "{}: T.{}", printer.var_name(var.id), vtype_name(var.vtype))?,
                 ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
-                    write!(f, "{}: T.Buffer({}, \"{}\")", buffer.name, printer.shape(&buffer.ty.shape), buffer.ty.dtype)?
+                    write!(f, "{}: T.Buffer({}, \"{}\")", buffer.name, printer.shape(buffer.ty.shape.dims()), dtype_name(buffer.ty.dtype))?
                 }
             }
         }
         writeln!(f, "):")?;
         write!(f, "{}", printer.stmt_at(&self.body, 1))
+    }
+}
+
+fn float_unary_name(op: FloatUnaryOp) -> &'static str {
+    match op {
+        FloatUnaryOp::Exp => "exp",
+        FloatUnaryOp::Ln => "log",
+        FloatUnaryOp::Sin => "sin",
+        FloatUnaryOp::Cos => "cos",
+        FloatUnaryOp::Tanh => "tanh",
+        FloatUnaryOp::Sqr => "square",
+        FloatUnaryOp::Sqrt => "sqrt",
+        FloatUnaryOp::Recip => "reciprocal",
+        FloatUnaryOp::Gelu => "gelu",
+        FloatUnaryOp::GeluErf => "gelu_erf",
+        FloatUnaryOp::Erf => "erf",
+        FloatUnaryOp::Relu => "relu",
+        FloatUnaryOp::LeakyRelu(_) => "leaky_relu",
+        FloatUnaryOp::Silu => "silu",
+        FloatUnaryOp::Sigmoid => "sigmoid",
+        FloatUnaryOp::Floor => "floor",
+        FloatUnaryOp::Ceil => "ceil",
+        FloatUnaryOp::Round => "round",
+    }
+}
+
+fn dtype_name(dtype: DType) -> &'static str {
+    match dtype {
+        DType::Bool => "bool",
+        DType::I32 => "int32",
+        DType::U8 => "uint8",
+        DType::U32 => "uint32",
+        DType::F32 => "float32",
+        DType::F64 => "float64",
+        DType::F16 => "float16",
+        DType::BF16 => "bfloat16",
+    }
+}
+
+fn vtype_name(vtype: VarType) -> &'static str {
+    match vtype {
+        VarType::Index => "int64",
+        VarType::Data(dtype) => dtype_name(dtype),
     }
 }

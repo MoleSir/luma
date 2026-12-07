@@ -107,12 +107,12 @@ fn collect_written(stmt: &Stmt, written: &mut HashSet<BufferId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::tir::DataType;
+    use crate::ir::tir::DType;
 
     #[test]
     fn written_buffers_covers_body_and_init() {
-        let a = Buffer::new("A", [2], DataType::Float32);
-        let b = Buffer::new("B", [2], DataType::Float32);
+        let a = Buffer::new("A", [2], DType::F32);
+        let b = Buffer::new("B", [2], DType::F32);
         let block = Block {
             name: "root".to_string(),
             iter_vars: Vec::new(),

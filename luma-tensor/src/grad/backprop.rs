@@ -79,9 +79,7 @@ impl<D: Device> Tensor<D, Float> {
 /// Float inputs of an op that gradient can flow through.
 fn op_inputs<D: Device>(op: &Op<D>) -> Vec<&Tensor<D, Float>> {
     match op {
-        Op::Binary(a, b, _) 
-        | Op::Matmul(a, b) 
-        | Op::CustomOp2(a, b, _) => vec![a, b],
+        Op::Binary(a, b, _) | Op::Matmul(a, b) | Op::CustomOp2(a, b, _) => vec![a, b],
         Op::BinaryScalarRhs(a, _, _) | Op::BinaryScalarLhs(_, a, _) => vec![a],
         Op::FloatUnary(a, _)
         | Op::Unary(a, _)
@@ -338,23 +336,23 @@ fn backward_op<D: Device>(node: &Tensor<D, Float>, op: &Op<D>, grad: &Tensor<D, 
         Op::CustomOp1(arg, cop) => {
             let arg_grad = cop.backward(arg, node, grad)?;
             grads.or_insert(arg)?.impl_add_(&arg_grad)?;
-        },
+        }
         Op::CustomOp2(arg1, arg2, cop) => {
             let (arg1_grad, arg2_grad) = cop.backward(arg1, arg2, node, grad)?;
             grads.or_insert(arg1)?.impl_add_(&arg1_grad)?;
             grads.or_insert(arg2)?.impl_add_(&arg2_grad)?;
-        },
+        }
         Op::CustomOp3(arg1, arg2, arg3, cop) => {
             let (arg1_grad, arg2_grad, arg3_grad) = cop.backward(arg1, arg2, arg3, node, grad)?;
             grads.or_insert(arg1)?.impl_add_(&arg1_grad)?;
             grads.or_insert(arg2)?.impl_add_(&arg2_grad)?;
             grads.or_insert(arg3)?.impl_add_(&arg3_grad)?;
-        },
+        }
         Op::CustomOp(args, cop) => {
             let args_grad = cop.backward(args, node, grad)?;
             if args.len() != args_grad.len() {
                 Err(CustomOpError::msg(format!("args count {} != args grad count {}", args.len(), args_grad.len())))?
-            } 
+            }
             for (arg, arg_grad) in args.iter().zip(args_grad.iter()) {
                 grads.or_insert(arg)?.impl_add_(&arg_grad)?;
             }
