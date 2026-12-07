@@ -2,15 +2,15 @@ mod codegen;
 mod error;
 mod kernel;
 use super::CompileBackend;
-use crate::ir::tir::{DataType, Function, Param, ParamKind};
+use crate::ir::tir::{DataType, Function, ParamKind};
 pub use codegen::{GenerateC, generate_c};
 pub use error::{CCompileError, CCompileResult};
 pub use kernel::CompiledKernel;
-use luma_cpu::{Cpu, CpuFloatStorage, CpuIntStorage};
-use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
+use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
+use luma_tensor::DynTensor;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::RwLockReadGuard;
+use std::sync::{RwLockReadGuard, RwLockWriteGuard};
 
 /// C JIT backend targeting luma's CPU device.
 pub struct CCompileBackend {
@@ -69,114 +69,134 @@ impl CCompileBackend {
         &self.kernel
     }
 
-    fn execute_impl(&self, inputs: &[DynTensor<Cpu>]) -> CCompileResult<Vec<DynTensor<Cpu>>> {
-        if inputs.len() != self.kernel.input_count() {
-            return Err(CCompileError::InputCount { expected: self.kernel.input_count(), got: inputs.len() });
+    fn execute_impl(&self, args: &[DynTensor<Cpu>]) -> CCompileResult<()> {
+        let params = self.kernel.params();
+
+        if args.len() != params.len() {
+            return Err(CCompileError::ArgCount { expected: params.len(), got: args.len() });
         }
 
-        let input_params: Vec<&Param> = self.kernel.inputs().collect();
-        for (index, (input, param)) in inputs.iter().zip(&input_params).enumerate() {
-            let buffer = param.buffer().expect("input plan entries always carry a buffer");
+        // The low-level ABI is: every parameter position receives a tensor.
+        // Inputs are materialized contiguous; outputs must already be
+        // contiguous because the kernel writes directly into caller storage.
+        let mut prepared = Vec::with_capacity(args.len());
+        for (index, (arg, param)) in args.iter().zip(params).enumerate() {
+            let buffer = param.buffer().expect("only tensor params are supported");
             let expected = data_to_dtype(buffer.ty.dtype)?;
-            if input.dtype() != expected {
-                return Err(CCompileError::InputDtype { index, expected, got: input.dtype() });
+            if arg.dtype() != expected {
+                return Err(CCompileError::InputDtype { index, expected, got: arg.dtype() });
             }
-            if input.dims() != buffer.ty.shape.as_slice() {
-                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.clone(), got: input.dims().to_vec() });
+            if arg.dims() != buffer.ty.shape.as_slice() {
+                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.clone(), got: arg.dims().to_vec() });
             }
-        }
 
-        // Make every input contiguous. `contiguous()` is an Arc clone when the
-        // tensor already is, so the common path does not copy.
-        let mut contiguous: Vec<DynTensor<Cpu>> = Vec::with_capacity(inputs.len());
-        for input in inputs {
-            contiguous.push(match input {
-                DynTensor::Float(tensor) => DynTensor::Float(tensor.contiguous()?),
-                DynTensor::Int(tensor) => DynTensor::Int(tensor.contiguous()?),
-                DynTensor::Bool(tensor) => DynTensor::Bool(tensor.clone()),
-            });
-        }
-
-        let mut prepared: Vec<PreparedInput<'_>> = Vec::with_capacity(contiguous.len());
-        for (index, tensor) in contiguous.iter().enumerate() {
-            match tensor {
-                DynTensor::Float(tensor) => {
-                    let guard = tensor.storage_read()?;
-                    let pointer = match &*guard {
-                        CpuFloatStorage::F32(values, _) => unsafe { values.as_ptr().add(tensor.layout().start_offset()) as *const c_void },
-                        _ => return Err(CCompileError::MalformedIr("unexpected float storage variant".to_string())),
-                    };
-                    prepared.push(PreparedInput::F32 { _guard: guard, pointer });
+            if param.is_output() {
+                if !tensor_is_contiguous(arg) {
+                    return Err(CCompileError::Unsupported(format!("output argument {index} must be contiguous")));
                 }
-                DynTensor::Int(tensor) => {
-                    let guard = tensor.storage_read()?;
-                    let pointer = match &*guard {
-                        CpuIntStorage::I32(values, _) => unsafe { values.as_ptr().add(tensor.layout().start_offset()) as *const c_void },
-                        _ => return Err(CCompileError::MalformedIr("unexpected int storage variant".to_string())),
-                    };
-                    prepared.push(PreparedInput::I32 { _guard: guard, pointer });
-                }
-                DynTensor::Bool(_) => {
-                    // luma stores Bool bit-packed; the C kernel expects one byte
-                    // per element, so materialize a byte buffer for the call.
-                    let bytes = inputs[index].to_bytes()?;
-                    let pointer = bytes.as_ptr() as *const c_void;
-                    prepared.push(PreparedInput::Bool { _bytes: bytes, pointer });
-                }
+                prepared.push(arg.clone());
+            } else {
+                prepared.push(arg.contiguous()?);
             }
         }
 
-        let output_params: Vec<&Param> = self.kernel.outputs().collect();
-        let mut outputs: Vec<OutputBuffer> = Vec::with_capacity(output_params.len());
-        for param in &output_params {
-            let buffer = param.buffer().expect("output plan entries always carry a buffer");
-            let len = buffer.ty.num_elements();
-            outputs.push(match data_to_dtype(buffer.ty.dtype)? {
-                luma_tensor::DType::F32 => OutputBuffer::F32(vec![0.0; len]),
-                luma_tensor::DType::I32 => OutputBuffer::I32(vec![0; len]),
-                luma_tensor::DType::Bool => OutputBuffer::Bool(vec![0; len]),
-                _ => return Err(CCompileError::UnsupportedDtype(buffer.ty.dtype)),
-            });
+        // Keep the storage guards alive for the duration of the C call:
+        // inputs are read-locked, outputs are write-locked.
+        let mut held = Vec::with_capacity(prepared.len());
+        for (tensor, param) in prepared.iter().zip(params) {
+            held.push(prepare_argument(tensor, param.is_output())?);
         }
+        let mut c_args: Vec<*mut c_void> = held.iter().map(PreparedArgument::pointer).collect();
 
-        let mut args: Vec<*mut c_void> = Vec::with_capacity(self.kernel.params().len());
-        let mut input_index = 0;
-        let mut output_index = 0;
-        for param in self.kernel.params() {
-            match &param.kind {
-                ParamKind::Input(_) => {
-                    args.push(prepared[input_index].pointer());
-                    input_index += 1;
-                }
-                ParamKind::Output(_) => {
-                    args.push(outputs[output_index].pointer());
-                    output_index += 1;
-                }
-                ParamKind::Scalar(_) => {
-                    return Err(CCompileError::MalformedIr("scalar parameter reached execute()".to_string()));
-                }
+        // Safety: every pointer comes from a live guard held in `held`, its
+        // dtype/shape was checked above, and output pointers are mutable.
+        // `invoke_raw` checks count/null/alias.
+        unsafe { self.kernel.invoke_raw(&mut c_args)? };
+
+        Ok(())
+    }
+}
+
+fn tensor_is_contiguous(tensor: &DynTensor<Cpu>) -> bool {
+    match tensor {
+        DynTensor::Float(tensor) => tensor.is_contiguous(),
+        DynTensor::Int(tensor) => tensor.is_contiguous(),
+        DynTensor::Bool(tensor) => tensor.is_contiguous(),
+    }
+}
+
+enum PreparedArgument<'a> {
+    F32Read { _guard: RwLockReadGuard<'a, CpuFloatStorage>, pointer: *mut c_void },
+    F32Write { _guard: RwLockWriteGuard<'a, CpuFloatStorage>, pointer: *mut c_void },
+    I32Read { _guard: RwLockReadGuard<'a, CpuIntStorage>, pointer: *mut c_void },
+    I32Write { _guard: RwLockWriteGuard<'a, CpuIntStorage>, pointer: *mut c_void },
+    BoolRead { _guard: RwLockReadGuard<'a, CpuBoolStorage>, pointer: *mut c_void },
+    BoolWrite { _guard: RwLockWriteGuard<'a, CpuBoolStorage>, pointer: *mut c_void },
+}
+
+impl PreparedArgument<'_> {
+    fn pointer(&self) -> *mut c_void {
+        match self {
+            PreparedArgument::F32Read { pointer, .. }
+            | PreparedArgument::F32Write { pointer, .. }
+            | PreparedArgument::I32Read { pointer, .. }
+            | PreparedArgument::I32Write { pointer, .. }
+            | PreparedArgument::BoolRead { pointer, .. }
+            | PreparedArgument::BoolWrite { pointer, .. } => *pointer,
+        }
+    }
+}
+
+fn prepare_argument<'a>(tensor: &'a DynTensor<Cpu>, writable: bool) -> CCompileResult<PreparedArgument<'a>> {
+    match tensor {
+        DynTensor::Float(tensor) => {
+            let offset = tensor.layout().start_offset();
+            if writable {
+                let mut guard = tensor.storage_write()?;
+                let pointer = match &mut *guard {
+                    CpuFloatStorage::F32(values, _) => (unsafe { values.as_mut_ptr().add(offset) }) as *mut c_void,
+                    _ => return Err(CCompileError::MalformedIr("unexpected float storage variant".to_string())),
+                };
+                Ok(PreparedArgument::F32Write { _guard: guard, pointer })
+            } else {
+                let guard = tensor.storage_read()?;
+                let pointer = match &*guard {
+                    CpuFloatStorage::F32(values, _) => (unsafe { values.as_ptr().add(offset) }) as *mut c_void,
+                    _ => return Err(CCompileError::MalformedIr("unexpected float storage variant".to_string())),
+                };
+                Ok(PreparedArgument::F32Read { _guard: guard, pointer })
             }
         }
-
-        // Safety: every buffer pointer comes from a live guard/owned Vec with
-        // the shape/dtype checked above; `invoke_raw` checks count/null/alias.
-        unsafe { self.kernel.invoke_raw(&mut args)? };
-
-        let mut result = Vec::with_capacity(outputs.len());
-        for (buffer, param) in outputs.into_iter().zip(output_params) {
-            let shape = Shape::new(param.buffer().expect("output plan entry").ty.shape.clone());
-            let tensor = match buffer {
-                OutputBuffer::F32(values) => DynTensor::Float(Tensor::<Cpu, Float>::from_vec_f32(values, shape, &self.device)?),
-                OutputBuffer::I32(values) => DynTensor::Int(Tensor::<Cpu, Int>::from_vec_i32(values, shape, &self.device)?),
-                OutputBuffer::Bool(bytes) => {
-                    let values: Vec<bool> = bytes.into_iter().map(|value| value != 0).collect();
-                    DynTensor::Bool(Tensor::<Cpu, Bool>::from_vec_bool(values, shape, &self.device)?)
-                }
-            };
-            result.push(tensor);
+        DynTensor::Int(tensor) => {
+            let offset = tensor.layout().start_offset();
+            if writable {
+                let mut guard = tensor.storage_write()?;
+                let pointer = match &mut *guard {
+                    CpuIntStorage::I32(values, _) => (unsafe { values.as_mut_ptr().add(offset) }) as *mut c_void,
+                    _ => return Err(CCompileError::MalformedIr("unexpected int storage variant".to_string())),
+                };
+                Ok(PreparedArgument::I32Write { _guard: guard, pointer })
+            } else {
+                let guard = tensor.storage_read()?;
+                let pointer = match &*guard {
+                    CpuIntStorage::I32(values, _) => (unsafe { values.as_ptr().add(offset) }) as *mut c_void,
+                    _ => return Err(CCompileError::MalformedIr("unexpected int storage variant".to_string())),
+                };
+                Ok(PreparedArgument::I32Read { _guard: guard, pointer })
+            }
         }
-
-        Ok(result)
+        DynTensor::Bool(tensor) => {
+            let offset = tensor.layout().start_offset();
+            if writable {
+                let mut guard = tensor.storage_write()?;
+                let pointer = (unsafe { guard.0.as_mut_ptr().add(offset) }) as *mut c_void;
+                Ok(PreparedArgument::BoolWrite { _guard: guard, pointer })
+            } else {
+                let guard = tensor.storage_read()?;
+                let pointer = (unsafe { guard.0.as_ptr().add(offset) }) as *mut c_void;
+                Ok(PreparedArgument::BoolRead { _guard: guard, pointer })
+            }
+        }
     }
 }
 
@@ -189,8 +209,8 @@ impl CompileBackend for CCompileBackend {
         Self::compile_with(func, device, options)
     }
 
-    fn execute(&self, inputs: &[DynTensor<Cpu>]) -> CCompileResult<Vec<DynTensor<Cpu>>> {
-        self.execute_impl(inputs)
+    fn execute(&self, args: &[DynTensor<Cpu>]) -> CCompileResult<()> {
+        self.execute_impl(args)
     }
 }
 
@@ -200,37 +220,5 @@ fn data_to_dtype(dtype: DataType) -> CCompileResult<luma_tensor::DType> {
         DataType::Int32 => Ok(luma_tensor::DType::I32),
         DataType::Bool => Ok(luma_tensor::DType::Bool),
         other => Err(CCompileError::UnsupportedDtype(other)),
-    }
-}
-
-enum PreparedInput<'a> {
-    F32 { _guard: RwLockReadGuard<'a, CpuFloatStorage>, pointer: *const c_void },
-    I32 { _guard: RwLockReadGuard<'a, CpuIntStorage>, pointer: *const c_void },
-    Bool { _bytes: Vec<u8>, pointer: *const c_void },
-}
-
-impl PreparedInput<'_> {
-    fn pointer(&self) -> *mut c_void {
-        match self {
-            PreparedInput::F32 { pointer, .. } | PreparedInput::I32 { pointer, .. } | PreparedInput::Bool { pointer, .. } => {
-                *pointer as *mut c_void
-            }
-        }
-    }
-}
-
-enum OutputBuffer {
-    F32(Vec<f32>),
-    I32(Vec<i32>),
-    Bool(Vec<u8>),
-}
-
-impl OutputBuffer {
-    fn pointer(&mut self) -> *mut c_void {
-        match self {
-            OutputBuffer::F32(values) => values.as_mut_ptr() as *mut c_void,
-            OutputBuffer::I32(values) => values.as_mut_ptr() as *mut c_void,
-            OutputBuffer::Bool(values) => values.as_mut_ptr() as *mut c_void,
-        }
     }
 }

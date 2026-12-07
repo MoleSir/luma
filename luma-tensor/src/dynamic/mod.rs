@@ -54,6 +54,14 @@ impl<D: Device> DynTensor<D> {
             Self::Bool(t) => t.device(),
         }
     }
+
+    pub fn contiguous(&self) -> Result<Self> {
+        Ok(match self {
+            DynTensor::Float(tensor) => DynTensor::Float(tensor.contiguous()?),
+            DynTensor::Int(tensor) => DynTensor::Int(tensor.contiguous()?),
+            DynTensor::Bool(tensor) => DynTensor::Bool(tensor.clone()),
+        })
+    }
 }
 
 // ---- checked conversions ----

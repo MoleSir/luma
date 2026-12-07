@@ -50,6 +50,27 @@ fn bool_values(tensor: &DynTensor<Cpu>) -> Vec<bool> {
     }
 }
 
+fn f32_output(shape: &[usize], cpu: &Cpu) -> DynTensor<Cpu> {
+    DynTensor::Float(Tensor::<Cpu, Float>::zeros(Shape::new(shape.to_vec()), cpu).unwrap())
+}
+
+fn i32_output(shape: &[usize], cpu: &Cpu) -> DynTensor<Cpu> {
+    DynTensor::Int(Tensor::<Cpu, Int>::zeros(Shape::new(shape.to_vec()), cpu).unwrap())
+}
+
+fn bool_output(shape: &[usize], cpu: &Cpu) -> DynTensor<Cpu> {
+    DynTensor::Bool(Tensor::<Cpu, Bool>::falses(Shape::new(shape.to_vec()), cpu).unwrap())
+}
+
+/// The low-level backend receives the complete TIR parameter list. Tests
+/// allocate output tensors here, then pass inputs followed by outputs.
+fn run(backend: &CCompileBackend, inputs: Vec<DynTensor<Cpu>>, outputs: Vec<DynTensor<Cpu>>) -> Vec<DynTensor<Cpu>> {
+    let mut args = inputs;
+    args.extend(outputs.iter().cloned());
+    backend.execute(&args).unwrap();
+    outputs
+}
+
 fn assert_close(actual: &[f32], expected: &[f32]) {
     assert_eq!(actual.len(), expected.len());
     for (lhs, rhs) in actual.iter().zip(expected) {
@@ -84,7 +105,7 @@ fn f32_elementwise() {
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
 
-    let outputs = backend.execute(&[DynTensor::Float(a), DynTensor::Float(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(outputs.len(), 1);
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 22.0, 33.0, 44.0]);
 }
@@ -105,7 +126,7 @@ fn f32_matmul_matches_luma_cpu() {
         _ => unreachable!(),
     };
 
-    let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![f32_output(&[2, 2], &cpu)]);
     assert_close(&f32_values(&outputs[0]), &expected);
 }
 
@@ -126,7 +147,7 @@ fn auto_scheduled_matmul_matches_luma_cpu() {
         CpuFloatStorage::F32(values, _) => values.clone(),
         _ => unreachable!(),
     };
-    let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![f32_output(&[64, 64], &cpu)]);
     let actual = f32_values(&outputs[0]);
     assert_eq!(actual.len(), expected.len());
     for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
@@ -145,7 +166,7 @@ fn i32_elementwise() {
 
     let a = i32_tensor(vec![1, 2, 3, 4], vec![4], &cpu);
     let b = i32_tensor(vec![10, 20, 30, 40], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Int(a), DynTensor::Int(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Int(a), DynTensor::Int(b)], vec![i32_output(&[4], &cpu)]);
     assert_eq!(i32_values(&outputs[0]), vec![11, 22, 33, 44]);
 }
 
@@ -162,7 +183,7 @@ fn bool_input_and_output() {
     let mask = bool_tensor(vec![true, false, true, false], vec![4], &cpu);
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Bool(mask), DynTensor::Float(a), DynTensor::Float(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Bool(mask), DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![1.0, 20.0, 3.0, 40.0]);
 
     let lhs = te::placeholder(vec![4], DataType::Float32, "A").unwrap();
@@ -171,7 +192,7 @@ fn bool_input_and_output() {
     let backend = CCompileBackend::compile(&te::lower(&cmp).unwrap(), &cpu, &Default::default()).unwrap();
     let lhs = f32_tensor(vec![1.0, 5.0, 3.0, 7.0], vec![4], &cpu);
     let rhs = f32_tensor(vec![2.0, 4.0, 3.0, 8.0], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![bool_output(&[4], &cpu)]);
     assert_eq!(bool_values(&outputs[0]), vec![true, false, false, true]);
 }
 
@@ -189,7 +210,7 @@ fn non_contiguous_input_is_materialized() {
     assert!(!view.is_contiguous());
     let b = f32_tensor(vec![10.0, 20.0, 30.0, 40.0], vec![2, 2], &cpu);
 
-    let outputs = backend.execute(&[DynTensor::Float(view), DynTensor::Float(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(view), DynTensor::Float(b)], vec![f32_output(&[2, 2], &cpu)]);
     // view = [[1, 3], [2, 4]]; + [[10, 20], [30, 40]] = [[11, 23], [32, 44]]
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 23.0, 32.0, 44.0]);
 }
@@ -230,7 +251,7 @@ fn function_alloc_buffer_runs() {
 
     let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Float(a)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(a)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![3.0, 5.0, 7.0, 9.0]);
 }
 
@@ -250,7 +271,7 @@ fn multi_stage_chain() {
     let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
     let a = f32_tensor(vec![2.0, 3.0, 4.0, 5.0], vec![4], &cpu);
     let b = f32_tensor(vec![1.0, 1.0, 1.0, 1.0], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Float(a), DynTensor::Float(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![6.0, 12.0, 20.0, 30.0]);
 }
 
@@ -262,11 +283,11 @@ fn execute_repeatedly_with_different_inputs() {
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![1.0, 1.0, 1.0, 1.0], vec![4], &cpu);
-    let first = backend.execute(&[DynTensor::Float(a.clone()), DynTensor::Float(b)]).unwrap();
+    let first = run(&backend, vec![DynTensor::Float(a.clone()), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&first[0]), vec![2.0, 3.0, 4.0, 5.0]);
 
     let c = f32_tensor(vec![10.0, 10.0, 10.0, 10.0], vec![4], &cpu);
-    let second = backend.execute(&[DynTensor::Float(a), DynTensor::Float(c)]).unwrap();
+    let second = run(&backend, vec![DynTensor::Float(a), DynTensor::Float(c)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&second[0]), vec![11.0, 12.0, 13.0, 14.0]);
     assert_eq!(f32_values(&first[0]), vec![2.0, 3.0, 4.0, 5.0]);
 }
@@ -277,18 +298,18 @@ fn input_validation_errors() {
     let cpu = Cpu::default();
     let backend = CCompileBackend::compile(&elementwise(), &cpu, &Default::default()).unwrap();
 
-    assert!(matches!(backend.execute(&[]), Err(CCompileError::InputCount { expected: 2, got: 0 })));
+    assert!(matches!(backend.execute(&[]), Err(CCompileError::ArgCount { expected: 3, got: 0 })));
 
     let a = f32_tensor(vec![1.0; 4], vec![4], &cpu);
     let wrong_dtype = i32_tensor(vec![1; 4], vec![4], &cpu);
     assert!(matches!(
-        backend.execute(&[DynTensor::Float(a.clone()), DynTensor::Int(wrong_dtype)]),
+        backend.execute(&[DynTensor::Float(a.clone()), DynTensor::Int(wrong_dtype), f32_output(&[4], &cpu)]),
         Err(CCompileError::InputDtype { index: 1, .. })
     ));
 
     let wrong_shape = f32_tensor(vec![1.0; 8], vec![8], &cpu);
     assert!(matches!(
-        backend.execute(&[DynTensor::Float(a), DynTensor::Float(wrong_shape)]),
+        backend.execute(&[DynTensor::Float(a), DynTensor::Float(wrong_shape), f32_output(&[4], &cpu)]),
         Err(CCompileError::InputShape { index: 1, .. })
     ));
 }
@@ -302,12 +323,12 @@ fn zero_sized_and_rank_zero() {
     let c = te::compute(vec![0], "C", |axes| a.at([&axes[0]]) + 1.0f32).unwrap();
     let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
     let input = f32_tensor(vec![], vec![0], &cpu);
-    let outputs = backend.execute(&[DynTensor::Float(input)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(input)], vec![f32_output(&[0], &cpu)]);
     assert!(f32_values(&outputs[0]).is_empty());
 
     let c = te::compute(vec![], "C", |_axes| 42.0f32.into()).unwrap();
     let backend = CCompileBackend::compile(&te::lower(&c).unwrap(), &cpu, &Default::default()).unwrap();
-    let outputs = backend.execute(&[]).unwrap();
+    let outputs = run(&backend, vec![], vec![f32_output(&[], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![42.0]);
 }
 
@@ -349,7 +370,7 @@ fn parallel_schedule_without_openmp() {
 
     let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let b = f32_tensor(vec![5.0, 6.0, 7.0, 8.0], vec![4], &cpu);
-    let outputs = backend.execute(&[DynTensor::Float(a), DynTensor::Float(b)]).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(a), DynTensor::Float(b)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&outputs[0]), vec![6.0, 8.0, 10.0, 12.0]);
 }
 
@@ -366,8 +387,8 @@ fn two_kernels_named_main_are_independent() {
 
     let lhs = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
     let rhs = f32_tensor(vec![2.0, 2.0, 2.0, 2.0], vec![4], &cpu);
-    let sum = add.execute(&[DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone())]).unwrap();
-    let product = mul.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
+    let sum = run(&add, vec![DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone())], vec![f32_output(&[4], &cpu)]);
+    let product = run(&mul, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![f32_output(&[4], &cpu)]);
     assert_eq!(f32_values(&sum[0]), vec![3.0, 4.0, 5.0, 6.0]);
     assert_eq!(f32_values(&product[0]), vec![2.0, 4.0, 6.0, 8.0]);
 }

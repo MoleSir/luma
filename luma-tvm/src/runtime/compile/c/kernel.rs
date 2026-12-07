@@ -160,6 +160,7 @@ impl CompiledKernel {
         &self.params
     }
 
+    #[allow(unused)]
     pub(crate) fn input_count(&self) -> usize {
         self.params.iter().filter(|param| param.is_input()).count()
     }
@@ -169,10 +170,12 @@ impl CompiledKernel {
         self.params.iter().filter(|param| param.is_output()).count()
     }
 
+    #[allow(unused)]
     pub(crate) fn inputs(&self) -> impl Iterator<Item = &Param> {
         self.params.iter().filter(|param| param.is_input())
     }
 
+    #[allow(unused)]
     pub(crate) fn outputs(&self) -> impl Iterator<Item = &Param> {
         self.params.iter().filter(|param| param.is_output())
     }

@@ -21,16 +21,20 @@ pub trait CompileBackend: Sized {
     /// Compile `func` for `device`. The backend instance is the compiled artifact.
     fn compile(func: &tir::Function, device: &Self::Dev, options: &Self::Options) -> Result<Self, Self::Error>;
 
-    /// Run one call.
+    /// Execute one call with the complete TIR parameter list.
     ///
-    /// Inputs follow the order of `ParamKind::Input` entries in `Function::params`;
-    /// the returned outputs follow the order of `ParamKind::Output` entries.
-    fn execute(&self, inputs: &[DynTensor<Self::Dev>]) -> Result<Vec<DynTensor<Self::Dev>>, Self::Error>;
+    /// `args` has exactly one tensor per `Function::params` entry, in order:
+    /// inputs and outputs are both supplied by the caller, and the kernel
+    /// writes into output buffers. The backend allocates no result tensors.
+    fn execute(&self, args: &[DynTensor<Self::Dev>]) -> Result<(), Self::Error>;
 }
 
 pub struct Executable<B: CompileBackend> {
     pub module: Module,
     pub kernels: HashMap<FuncId, B>,
+    /// Device used to allocate runtime tensors (e.g. `CallTir` outputs) and to
+    /// compile the kernels.
+    pub device: B::Dev,
 }
 
 impl<B: CompileBackend> Executable<B> {
@@ -48,6 +52,6 @@ impl<B: CompileBackend> Executable<B> {
 
         // TODO opt
 
-        Ok(Self { module, kernels })
+        Ok(Self { module, kernels, device: device.clone() })
     }
 }

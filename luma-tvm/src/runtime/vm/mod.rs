@@ -1,9 +1,10 @@
 use crate::{
-    ir::{DataType, FuncId, relax},
+    ir::{DataType, FuncId, relax, tir},
     module::FuncBody,
     runtime::{CompileBackend, Executable, RuntimeError, RuntimeResult},
 };
-use luma_tensor::{DType, Device, DynTensor};
+use luma_tensor::dtype::{BoolDType, FloatDType, IntDType};
+use luma_tensor::{Bool, DType, Device, DynTensor, Float, Int, Shape, Tensor};
 use std::collections::HashMap;
 pub struct VirtualMachine<'a, B: CompileBackend> {
     pub execute: &'a Executable<B>,
@@ -27,10 +28,10 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
         let module_func = self.execute.module.get(entry).ok_or(RuntimeError::UnknownFunction(entry))?;
 
         match &module_func.body {
-            FuncBody::Tir(_) => {
-                // 执行 tir，直接用编译产物执行
-                let kernel = self.execute.kernels.get(&entry).ok_or(RuntimeError::MissingKernel(entry))?;
-                kernel.execute(inputs).map_err(|err| RuntimeError::Backend(err.to_string()))
+            FuncBody::Tir(func) => {
+                // TIR parameters are the complete call ABI: the VM allocates
+                // output buffers and passes inputs followed by outputs.
+                self.execute_tir_entry(entry, func, inputs)
             }
             FuncBody::Relax(func) => {
                 // 执行 relax，进入虚拟机
@@ -38,6 +39,46 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
                 Ok(flatten(value))
             }
         }
+    }
+
+    fn execute_tir_entry(
+        &self,
+        entry: FuncId,
+        func: &tir::Function,
+        inputs: &[DynTensor<B::Dev>],
+    ) -> RuntimeResult<Vec<DynTensor<B::Dev>>> {
+        let expected_inputs = func.params.iter().filter(|param| param.is_input()).count();
+        if inputs.len() != expected_inputs {
+            return Err(RuntimeError::InputCount { expected: expected_inputs, got: inputs.len() });
+        }
+
+        let kernel = self.execute.kernels.get(&entry).ok_or(RuntimeError::MissingKernel(entry))?;
+        let mut input_iter = inputs.iter();
+        let mut outputs = Vec::new();
+        let mut args = Vec::with_capacity(func.params.len());
+
+        for param in &func.params {
+            match &param.kind {
+                tir::ParamKind::Input(_) => {
+                    let input = input_iter.next().expect("input count checked");
+                    args.push(input.clone());
+                }
+                tir::ParamKind::Output(buffer) => {
+                    let output = allocate_tensor(buffer.ty.dtype, &buffer.ty.shape, &self.execute.device)?;
+                    outputs.push(output.clone());
+                    args.push(output);
+                }
+                tir::ParamKind::Scalar(var) => {
+                    return Err(RuntimeError::Unsupported(format!(
+                        "scalar TIR parameter `{}` is not supported by the tensor ABI",
+                        var.name
+                    )));
+                }
+            }
+        }
+
+        kernel.execute(&args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+        Ok(outputs)
     }
 
     fn call_function(&self, func: &relax::Function, inputs: &[DynTensor<B::Dev>]) -> RuntimeResult<RuntimeValue<B::Dev>> {
@@ -106,21 +147,27 @@ impl<'a, B: CompileBackend> VirtualMachine<'a, B> {
                 let kernel = self.execute.kernels.get(callee).ok_or(RuntimeError::MissingKernel(*callee))?;
 
                 // 遍历 tir 函数的执行输入 args，对 arg 求值（只能支持得到 tensor），收集到 inputs 中
-                let mut inputs = Vec::with_capacity(args.len());
+                let mut call_args = Vec::with_capacity(args.len() + out.len());
                 for (index, arg) in args.iter().enumerate() {
                     match self.eval_expr(arg, env)? {
-                        RuntimeValue::Tensor(tensor) => inputs.push(tensor),
+                        RuntimeValue::Tensor(tensor) => call_args.push(tensor),
                         RuntimeValue::Tuple(_) => return Err(RuntimeError::ArgumentNotTensor(index)),
                     }
                 }
 
-                // 执行 kernel。并检查返回的值数量和函数要求是否一致
-                let mut outputs = kernel.execute(&inputs).map_err(|err| RuntimeError::Backend(err.to_string()))?;
-                if outputs.len() != out.len() {
-                    return Err(RuntimeError::OutputCount { expected: out.len(), got: outputs.len() });
+                // Allocate the call_tir outputs on the VM side; the low-level
+                // kernel receives the complete argument list and writes into
+                // these buffers.
+                let mut outputs = Vec::with_capacity(out.len());
+                for output_ty in out {
+                    let output = allocate_tensor(output_ty.dtype, &output_ty.shape, &self.execute.device)?;
+                    outputs.push(output.clone());
+                    call_args.push(output);
                 }
 
-                // 根据返回 Tensor 数量，封装到 RuntimeValue 中
+                kernel.execute(&call_args).map_err(|err| RuntimeError::Backend(err.to_string()))?;
+
+                // 根据输出 Tensor 数量，封装到 RuntimeValue 中
                 if outputs.len() == 1 {
                     Ok(RuntimeValue::Tensor(outputs.pop().expect("one output")))
                 } else {
@@ -174,6 +221,16 @@ fn flatten<D: Device>(value: RuntimeValue<D>) -> Vec<DynTensor<D>> {
         RuntimeValue::Tensor(tensor) => vec![tensor],
         RuntimeValue::Tuple(values) => values.into_iter().flat_map(flatten).collect(),
     }
+}
+
+fn allocate_tensor<D: Device>(dtype: DataType, shape: &[usize], device: &D) -> RuntimeResult<DynTensor<D>> {
+    let shape = Shape::new(shape.to_vec());
+    Ok(match dtype {
+        DataType::Float32 => DynTensor::Float(Tensor::<D, Float>::zeros(shape, (device, FloatDType::F32))?),
+        DataType::Int32 => DynTensor::Int(Tensor::<D, Int>::zeros(shape, (device, IntDType::I32))?),
+        DataType::Bool => DynTensor::Bool(Tensor::<D, Bool>::falses(shape, (device, BoolDType::Bool))?),
+        other => return Err(RuntimeError::Unsupported(format!("cannot allocate output tensor of dtype {other}"))),
+    })
 }
 
 fn dtype_matches(expected: DataType, got: DType) -> bool {

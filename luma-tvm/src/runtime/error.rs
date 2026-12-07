@@ -7,6 +7,9 @@ pub enum RuntimeError {
     #[error(transparent)]
     Module(#[from] ModuleError),
 
+    #[error(transparent)]
+    Tensor(#[from] luma_tensor::Error),
+
     #[error("backend error: {0}")]
     Backend(String),
 

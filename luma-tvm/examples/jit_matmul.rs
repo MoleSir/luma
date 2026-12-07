@@ -35,8 +35,10 @@ fn main() {
     let lhs = Tensor::<Cpu, Float>::from_vec_f32(a_values, Shape::new(vec![n, n]), &cpu).unwrap();
     let rhs = Tensor::<Cpu, Float>::from_vec_f32(b_values, Shape::new(vec![n, n]), &cpu).unwrap();
 
+    let output = DynTensor::Float(Tensor::<Cpu, Float>::zeros(Shape::new(vec![n, n]), &cpu).unwrap());
+
     let start = Instant::now();
-    let outputs = backend.execute(&[DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone())]).unwrap();
+    backend.execute(&[DynTensor::Float(lhs.clone()), DynTensor::Float(rhs.clone()), output.clone()]).unwrap();
     let elapsed = start.elapsed();
 
     let expected = lhs.matmul(&rhs).unwrap();
@@ -44,7 +46,7 @@ fn main() {
         CpuFloatStorage::F32(values, _) => values.clone(),
         _ => unreachable!(),
     };
-    let actual = match &outputs[0] {
+    let actual = match &output {
         DynTensor::Float(tensor) => match &*tensor.storage_read().unwrap() {
             CpuFloatStorage::F32(values, _) => values.clone(),
             _ => unreachable!(),

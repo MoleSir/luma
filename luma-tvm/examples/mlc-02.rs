@@ -1,10 +1,10 @@
-use std::time::Instant;
 use luma_cpu::Cpu;
-use luma_tensor::{DynTensor, FloatDType, Tensor};
+use luma_tensor::{DynTensor, Float, FloatDType, Tensor};
 use luma_tvm::{
     ir::{DataType, tir},
     runtime::{CompileBackend, c::CCompileBackend},
 };
+use std::time::Instant;
 
 fn main() {
     if let Err(err) = compile_and_run() {
@@ -27,15 +27,22 @@ fn compile_and_run() -> anyhow::Result<()> {
     let dyn_a = &DynTensor::Float(a.clone());
     let dyn_b = &DynTensor::Float(b.clone());
 
-    let c1 = exe1.execute(&[dyn_a.clone(), dyn_b.clone()])?;
-    let c2 = exe2.execute(&[dyn_a.clone(), dyn_b.clone()])?;
+    let out1 = DynTensor::Float(Tensor::<Cpu, Float>::zeros((128, 128), &cpu)?);
+    let out2 = DynTensor::Float(Tensor::<Cpu, Float>::zeros((128, 128), &cpu)?);
 
-    let c1 = c1[0].as_float().unwrap();
-    let c2 = c2[0].as_float().unwrap();
+    exe1.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()])?;
+    exe2.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()])?;
+
+    let c1 = out1.as_float().unwrap();
+    let c2 = out2.as_float().unwrap();
     println!("{}", c1.allclose(c2, 1e-2, 1e-2)?);
 
-    eval_time(|| { exe1.execute(&[dyn_a.clone(), dyn_b.clone()]).unwrap(); });
-    eval_time(|| { exe2.execute(&[dyn_a.clone(), dyn_b.clone()]).unwrap(); });
+    eval_time(|| {
+        exe1.execute(&[dyn_a.clone(), dyn_b.clone(), out1.clone()]).unwrap();
+    });
+    eval_time(|| {
+        exe2.execute(&[dyn_a.clone(), dyn_b.clone(), out2.clone()]).unwrap();
+    });
 
     Ok(())
 }
@@ -49,7 +56,7 @@ fn eval_time<F: FnMut() -> ()>(mut f: F) {
 
     let duration = start.elapsed();
     println!("耗时: {:?}", duration);
-} 
+}
 
 #[allow(unused)]
 fn tir_schedule() -> anyhow::Result<tir::Function> {
