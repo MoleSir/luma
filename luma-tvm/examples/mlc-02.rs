@@ -1,0 +1,144 @@
+use std::time::Instant;
+use luma_cpu::Cpu;
+use luma_tensor::{DynTensor, FloatDType, Tensor};
+use luma_tvm::{
+    ir::{DataType, tir},
+    runtime::{CompileBackend, c::CCompileBackend},
+};
+
+fn main() {
+    if let Err(err) = compile_and_run() {
+        eprintln!("{}", err);
+    }
+}
+
+fn compile_and_run() -> anyhow::Result<()> {
+    let cpu = Cpu::default();
+
+    let func1 = tir_matmul_relu()?;
+    let func2 = tir_schedule()?;
+
+    let exe1 = func1.compile::<CCompileBackend>(&cpu)?;
+    let exe2 = func2.compile::<CCompileBackend>(&cpu)?;
+
+    let a = Tensor::<Cpu>::randn(0.0, 1.0, (128, 128), (&cpu, FloatDType::F32))?;
+    let b = Tensor::<Cpu>::randn(0.0, 1.0, (128, 128), (&cpu, FloatDType::F32))?;
+
+    let dyn_a = &DynTensor::Float(a.clone());
+    let dyn_b = &DynTensor::Float(b.clone());
+
+    let c1 = exe1.execute(&[dyn_a.clone(), dyn_b.clone()])?;
+    let c2 = exe2.execute(&[dyn_a.clone(), dyn_b.clone()])?;
+
+    let c1 = c1[0].as_float().unwrap();
+    let c2 = c2[0].as_float().unwrap();
+    println!("{}", c1.allclose(c2, 1e-2, 1e-2)?);
+
+    eval_time(|| { exe1.execute(&[dyn_a.clone(), dyn_b.clone()]).unwrap(); });
+    eval_time(|| { exe2.execute(&[dyn_a.clone(), dyn_b.clone()]).unwrap(); });
+
+    Ok(())
+}
+
+fn eval_time<F: FnMut() -> ()>(mut f: F) {
+    let start = Instant::now();
+
+    for _ in 0..50 {
+        f();
+    }
+
+    let duration = start.elapsed();
+    println!("耗时: {:?}", duration);
+} 
+
+#[allow(unused)]
+fn tir_schedule() -> anyhow::Result<tir::Function> {
+    let func = tir_matmul_relu()?;
+    let mut sch = tir::Schedule::new(func)?;
+    let block_y = sch.get_block("Y")?;
+    let loops = sch.get_loops(&block_y)?;
+    let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
+    let (j0, j1) = sch.split(j, 32)?;
+    sch.reorder(&block_y, &[i.clone(), j0, k.clone(), j1])?;
+    let func = sch.function()?;
+    print!("{}", func);
+
+    Ok(func)
+}
+
+#[allow(unused)]
+fn tir_matmul() -> anyhow::Result<tir::Function> {
+    let mut builder = tir::FunctionBuilder::new("matmul");
+
+    // tir 函数参数
+    let buf_a = builder.param("A", [128, 128], DataType::Float32);
+    let buf_b = builder.param("B", [128, 128], DataType::Float32);
+    let buf_c = builder.output_param("C", [128, 128], DataType::Float32);
+
+    // body 部分
+    let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
+        let mut block = tir::BlockBuilder::new();
+        let vi = block.spatial_axis("vi", 128, i);
+        let vj = block.spatial_axis("vj", 128, j);
+        let vk = block.reduce_axis("vk", 128, k);
+
+        let init = buf_c.store([&vi, &vj], 0.0);
+        block.init(init);
+
+        let v = buf_a.load([&vi, &vk]) * buf_b.load([&vk, &vj]) + buf_c.load([&vi, &vj]);
+        let body = buf_c.store([&vi, &vj], v);
+        block.body(body);
+
+        block.build("C").unwrap()
+    });
+
+    let function = builder.finish(body);
+    Ok(function)
+}
+
+#[allow(unused)]
+fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
+    let mut builder = tir::FunctionBuilder::new("matmul");
+
+    // tir 函数参数
+    let buf_a = builder.param("A", [128, 128], DataType::Float32);
+    let buf_b = builder.param("B", [128, 128], DataType::Float32);
+    let buf_c = builder.output_param("C", [128, 128], DataType::Float32);
+
+    // 临时 buffer
+    let buf_y = builder.alloc_buffer("Y", [128, 128], DataType::Float32);
+
+    // body 部分
+    let mm_body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
+        let mut block = tir::BlockBuilder::new();
+        let vi = block.spatial_axis("vi", 128, i);
+        let vj = block.spatial_axis("vj", 128, j);
+        let vk = block.reduce_axis("vk", 128, k);
+
+        let init = buf_y.store([&vi, &vj], 0.0);
+        block.init(init);
+
+        let v = buf_a.load([&vi, &vk]) * buf_b.load([&vk, &vj]) + buf_y.load([&vi, &vj]);
+        let body = buf_y.store([&vi, &vj], v);
+        block.body(body);
+
+        block.build("Y").unwrap()
+    });
+
+    let relu_body = tir::grid([("i", 128), ("j", 128)], |[i, j]| {
+        let mut block = tir::BlockBuilder::new();
+        let vi = block.spatial_axis("vi", 128, i);
+        let vj = block.spatial_axis("vj", 128, j);
+
+        let v = buf_y.load([&vi, &vj]);
+        let v = tir::max(0.0, v);
+        let body = buf_c.store([&vi, &vj], v);
+        block.body(body);
+
+        block.build("C").unwrap()
+    });
+
+    let function = builder.finish(tir::Stmt::Seq(vec![mm_body, relu_body]));
+    println!("{}", function);
+    Ok(function)
+}

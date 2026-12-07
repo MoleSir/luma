@@ -194,6 +194,46 @@ fn non_contiguous_input_is_materialized() {
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 23.0, 32.0, 44.0]);
 }
 
+fn function_alloc_buffer() -> Function {
+    let mut builder = FunctionBuilder::new("main");
+    let a = builder.param("A", [4], DataType::Float32);
+    let c = builder.output_param("C", [4], DataType::Float32);
+    let y = builder.alloc_buffer("Y", [4], DataType::Float32);
+
+    let stage_y = tir::grid([("i", 4)], |[i]| {
+        let mut block = tir::BlockBuilder::new();
+        let vi = block.spatial_axis("vi", 4, i);
+        block.body(y.store([&vi], a.load([&vi]) * 2.0f32));
+        block.build("Y").unwrap()
+    });
+    let stage_c = tir::grid([("i", 4)], |[i]| {
+        let mut block = tir::BlockBuilder::new();
+        let vi = block.spatial_axis("vi", 4, i);
+        block.body(c.store([&vi], y.load([&vi]) + 1.0f32));
+        block.build("C").unwrap()
+    });
+
+    builder.finish(Stmt::Seq(vec![stage_y, stage_c]))
+}
+
+#[test]
+fn function_alloc_buffer_runs() {
+    require_cc!();
+    let cpu = Cpu::default();
+    let func = function_alloc_buffer();
+    let generated = generate_c(&func).unwrap();
+    assert!(generated.source.contains("calloc("), "{}", generated.source);
+    assert!(generated.source.contains("free("), "{}", generated.source);
+
+    let rust = luma_tvm::runtime::rust::generate_rust(&func).unwrap();
+    assert!(rust.source.contains(": Vec<f32>"), "{}", rust.source);
+
+    let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
+    let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
+    let outputs = backend.execute(&[DynTensor::Float(a)]).unwrap();
+    assert_eq!(f32_values(&outputs[0]), vec![3.0, 5.0, 7.0, 9.0]);
+}
+
 #[test]
 fn multi_stage_chain() {
     require_cc!();
@@ -299,7 +339,7 @@ fn parallel_schedule_without_openmp() {
     let mut schedule = Schedule::new(elementwise()).unwrap();
     let block = schedule.get_block("C").unwrap();
     let loop_var = schedule.get_loops(&block).unwrap()[0].clone();
-    let (outer, inner) = schedule.split(loop_var, 2).unwrap();
+    let (outer, inner) = schedule.split(&loop_var, 2).unwrap();
     schedule.parallel(outer).unwrap();
     schedule.vectorize(inner).unwrap();
     let func = schedule.function().unwrap();

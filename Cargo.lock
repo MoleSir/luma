@@ -1419,6 +1419,7 @@ dependencies = [
 name = "luma-tvm"
 version = "0.4.0"
 dependencies = [
+ "anyhow",
  "libloading 0.8.9",
  "luma-cpu",
  "luma-tensor",

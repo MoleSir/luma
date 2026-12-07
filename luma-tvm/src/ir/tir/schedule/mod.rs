@@ -174,7 +174,7 @@ impl Schedule {
 }
 
 impl Schedule {
-    pub fn split(&mut self, lop_ref: LoopRef, factor: usize) -> Result<(LoopRef, LoopRef)> {
+    pub fn split(&mut self, lop_ref: &LoopRef, factor: usize) -> Result<(LoopRef, LoopRef)> {
         if factor == 0 {
             return Err(Error::InvalidFactor(factor));
         }

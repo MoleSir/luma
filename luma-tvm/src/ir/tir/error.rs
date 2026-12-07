@@ -35,6 +35,9 @@ pub enum Error {
 
     #[error("index count mismatch for buffer `{buffer}`: expected {expected}, got {got}")]
     IndexCountMismatch { buffer: String, expected: usize, got: usize },
+
+    #[error("compile error: {0}")]
+    Compile(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

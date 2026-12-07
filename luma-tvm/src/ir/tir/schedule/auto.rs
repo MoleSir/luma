@@ -50,7 +50,7 @@ impl Schedule {
                     continue 'blocks;
                 }
             }
-            
+
             // 判断 block 用到的 var 是否有 reduce，用不同的优化方法
             let reduce_count = axes.iter().filter(|axis| axis.iter_type == IterType::Reduce).count();
             if reduce_count == 0 {
@@ -74,7 +74,7 @@ impl Schedule {
             // extent 是循环长度，找到小于 vector_width 但可以整除 extent 的作为 factor
             if let Some(factor) = divisor_at_most(extent, config.vector_width) {
                 // extent 拆分为 factor 个内循环
-                let (outer, inner) = self.split(loop_ref, factor)?;
+                let (outer, inner) = self.split(&loop_ref, factor)?;
                 // 对所有 extent 并行，对 inner 进行向量化
                 if total >= config.min_parallel_work && self.get_loop_extent(outer.clone())? > 1 {
                     self.parallel(outer)?;
@@ -98,7 +98,7 @@ impl Schedule {
         let inner = loops.last().expect("non-empty loop list").clone();
         let extent = self.get_loop_extent(inner.clone())?;
         if let Some(factor) = divisor_at_most(extent, config.vector_width) {
-            let (_, vector) = self.split(inner, factor)?;
+            let (_, vector) = self.split(&inner, factor)?;
             self.vectorize(vector)?;
         }
 
@@ -134,12 +134,13 @@ impl Schedule {
             let n = self.get_loop_extent(j.clone())?;
 
             // 对外层 i, j 循环尝试 split
-            if let (Some(tile_i), Some(tile_j)) = (proper_divisor_at_most(m, config.tile_size), proper_divisor_at_most(n, config.tile_size)) {
+            if let (Some(tile_i), Some(tile_j)) = (proper_divisor_at_most(m, config.tile_size), proper_divisor_at_most(n, config.tile_size))
+            {
                 // 对 i, j 进行 tile。重新排序顺序，把 i, j 外层放最外（很类似 CUDA 中的 tile，内部计算一个 tile 内部的结果，外层两个循环分配给 blockIdx.y/x）
-                let (io, ii) = self.split(i, tile_i)?;
-                let (jo, ji) = self.split(j, tile_j)?;
+                let (io, ii) = self.split(&i, tile_i)?;
+                let (jo, ji) = self.split(&j, tile_j)?;
                 self.reorder(block, &[io.clone(), jo.clone(), k, ii.clone(), ji.clone()])?;
-                
+
                 // 应该可以并行最外层
                 if total >= config.min_parallel_work && self.get_loop_extent(io.clone())? > 1 {
                     self.parallel(io)?;

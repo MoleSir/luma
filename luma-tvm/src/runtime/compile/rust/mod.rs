@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
@@ -144,9 +144,11 @@ impl<'a> Printer<'a> {
 
         let params = self.func.params.clone();
         let mut signature = Vec::new();
+        let mut param_buffers = HashSet::new();
         for param in params.iter() {
             match &param.kind {
                 ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
+                    param_buffers.insert(buffer.id);
                     let info = self.buffers.get(&buffer.id).cloned().ok_or(RustError::UnknownBuffer(buffer.id))?;
                     let elem = rust_elem_type(info.dtype)?;
                     let ty = if param.is_output() { format!("&mut [{}]", elem) } else { format!("&[{}]", elem) };
@@ -163,6 +165,28 @@ impl<'a> Printer<'a> {
 
         self.out.push_str(&format!("pub fn {}({}) {{\n", function_name, signature.join(", ")));
         self.indent += 1;
+
+        // Function-level buffers declared with `FunctionBuilder::alloc_buffer`
+        // are neither parameters nor block-local allocations.
+        let mut block_buffers = HashSet::new();
+        collect_block_alloc_buffers(&self.func.body, &mut block_buffers);
+        let mut function_buffers: Vec<(BufferId, Buffer)> = self
+            .func
+            .buffers
+            .iter()
+            .filter(|(id, _)| !param_buffers.contains(*id) && !block_buffers.contains(*id))
+            .map(|(id, buffer)| (*id, buffer.clone()))
+            .collect();
+        function_buffers.sort_by_key(|(id, _)| *id);
+        for (id, _) in function_buffers {
+            let info = self.buffers.get(&id).cloned().ok_or(RustError::UnknownBuffer(id))?;
+            let elem = rust_elem_type(info.dtype)?;
+            let zero = zero_literal(info.dtype)?;
+            let len = info.total_len()?;
+            self.line(&format!("let mut {}: Vec<{}> = vec![{}; {}];", info.name, elem, zero, len));
+            self.active_buffers.push(id);
+        }
+
         Ok(())
     }
 
@@ -499,6 +523,27 @@ fn zero_literal(dtype: DataType) -> RustResult<&'static str> {
         DataType::Float16 => Err(RustError::UnsupportedDtype(dtype)),
         DataType::Float32 => Ok("0.0f32"),
         DataType::Handle => Ok("std::ptr::null_mut()"),
+    }
+}
+
+fn collect_block_alloc_buffers(stmt: &Stmt, buffers: &mut HashSet<BufferId>) {
+    match stmt {
+        Stmt::Seq(stmts) => {
+            for stmt in stmts {
+                collect_block_alloc_buffers(stmt, buffers);
+            }
+        }
+        Stmt::For(for_) => collect_block_alloc_buffers(&for_.body, buffers),
+        Stmt::Block(br) => {
+            for buffer in &br.block.alloc_buffers {
+                buffers.insert(buffer.id);
+            }
+            collect_block_alloc_buffers(&br.block.body, buffers);
+            if let Some(init) = &br.block.init {
+                collect_block_alloc_buffers(init, buffers);
+            }
+        }
+        Stmt::Store(_) | Stmt::Evaluate(_) => {}
     }
 }
 

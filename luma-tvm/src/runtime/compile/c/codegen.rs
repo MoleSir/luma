@@ -128,9 +128,11 @@ impl<'a> Printer<'a> {
             self.line("(void)args;");
         }
 
+        let mut param_buffers = HashSet::new();
         for (index, param) in params.iter().enumerate() {
             match &param.kind {
                 ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
+                    param_buffers.insert(buffer.id);
                     let info = self.buffers.get(&buffer.id).cloned().ok_or(CCompileError::UnknownBuffer(buffer.id))?;
                     let ctype = c_type(info.dtype)?;
                     let qualifier = if param.is_input() { "const " } else { "" };
@@ -149,10 +151,44 @@ impl<'a> Printer<'a> {
             }
         }
 
+        // Function-level buffers declared with `FunctionBuilder::alloc_buffer`
+        // are neither parameters nor block-local allocations. Allocate them
+        // for the whole function lifetime.
+        let mut block_buffers = HashSet::new();
+        collect_alloc_buffers(&self.func.body, &mut block_buffers);
+        let mut function_buffers: Vec<(BufferId, Buffer)> = self
+            .func
+            .buffers
+            .iter()
+            .filter(|(id, _)| !param_buffers.contains(*id) && !block_buffers.contains(*id))
+            .map(|(id, buffer)| (*id, buffer.clone()))
+            .collect();
+        function_buffers.sort_by_key(|(id, _)| *id);
+        for (id, _) in function_buffers {
+            let info = self.buffers.get(&id).cloned().ok_or(CCompileError::UnknownBuffer(id))?;
+            let ctype = c_type(info.dtype)?;
+            let len = info.total_len()?.max(1);
+            let bytes = len.checked_mul(dtype_size(info.dtype)?).ok_or_else(|| CCompileError::BufferTooLarge(info.name.clone()))?;
+            self.line(&format!("{}* {} = ({}*)calloc((size_t){}, 1);", ctype, info.name, ctype, bytes));
+            self.line(&format!(
+                "if ({} == NULL) {{ fprintf(stderr, \"luma-tvm: out of memory allocating buffer {}\\n\"); abort(); }}",
+                info.name, info.name
+            ));
+            self.active_buffers.push(id);
+        }
+
         Ok(())
     }
 
     fn end(&mut self) {
+        // Block-local allocations are freed when their block ends, so anything
+        // still active here belongs to the function scope.
+        let active = self.active_buffers.clone();
+        for id in active.iter().rev() {
+            if let Some(info) = self.buffers.get(id) {
+                self.line(&format!("free({});", info.name));
+            }
+        }
         self.indent = self.indent.saturating_sub(1);
         self.out.push_str("}\n");
     }
@@ -523,7 +559,11 @@ fn dtype_size(dtype: DataType) -> CCompileResult<usize> {
 /// function parameter nor declared in a `BlockStmt::alloc_buffers`. Without
 /// this check the generated C would refer to an undeclared identifier.
 fn check_declared_buffers(func: &Function) -> CCompileResult<()> {
-    let mut declared = HashSet::new();
+    // `Function::buffers` is the function-level buffer map: it contains
+    // parameters, block `alloc_buffers`, and buffers declared through
+    // `FunctionBuilder::alloc_buffer`. All of them are valid declarations;
+    // codegen allocates the non-parameter/non-block ones at function entry.
+    let mut declared: HashSet<BufferId> = func.buffers.keys().copied().collect();
     for param in &func.params {
         if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
             declared.insert(buffer.id);
