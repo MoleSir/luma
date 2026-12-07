@@ -65,10 +65,14 @@ fn elementwise() -> Function {
 }
 
 fn matmul() -> Function {
-    let a = te::placeholder(vec![2, 3], DataType::Float32, "A").unwrap();
-    let b = te::placeholder(vec![3, 2], DataType::Float32, "B").unwrap();
-    let k = te::reduce_axis("k", 3);
-    let c = te::compute(vec![2, 2], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
+    matmul_size(2, 3, 2)
+}
+
+fn matmul_size(m: usize, k: usize, n: usize) -> Function {
+    let a = te::placeholder(vec![m, k], DataType::Float32, "A").unwrap();
+    let b = te::placeholder(vec![k, n], DataType::Float32, "B").unwrap();
+    let k = te::reduce_axis("k", k);
+    let c = te::compute(vec![m, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
     te::lower(&c).unwrap()
 }
 
@@ -103,6 +107,31 @@ fn f32_matmul_matches_luma_cpu() {
 
     let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
     assert_close(&f32_values(&outputs[0]), &expected);
+}
+
+#[test]
+fn auto_scheduled_matmul_matches_luma_cpu() {
+    require_cc!();
+    let cpu = Cpu::default();
+    let func = tir::auto_schedule(matmul_size(64, 64, 64), &Default::default()).unwrap();
+    let backend = CCompileBackend::compile(&func, &cpu, &Default::default()).unwrap();
+
+    let lhs_values: Vec<f32> = (0..64 * 64).map(|index| ((index * 7 + 3) % 23) as f32 / 23.0).collect();
+    let rhs_values: Vec<f32> = (0..64 * 64).map(|index| ((index * 11 + 5) % 29) as f32 / 29.0).collect();
+    let lhs = f32_tensor(lhs_values, vec![64, 64], &cpu);
+    let rhs = f32_tensor(rhs_values, vec![64, 64], &cpu);
+
+    let expected = lhs.matmul(&rhs).unwrap();
+    let expected = match &*expected.storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => unreachable!(),
+    };
+    let outputs = backend.execute(&[DynTensor::Float(lhs), DynTensor::Float(rhs)]).unwrap();
+    let actual = f32_values(&outputs[0]);
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!((actual - expected).abs() <= 1e-4, "mismatch at {index}: actual={actual}, expected={expected}");
+    }
 }
 
 #[test]

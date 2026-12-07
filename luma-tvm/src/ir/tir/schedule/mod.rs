@@ -8,6 +8,8 @@ use crate::ir::tir::{
     arena::{Node, NodeId},
 };
 pub mod arena;
+mod auto;
+pub use auto::*;
 mod handle;
 pub use handle::*;
 mod verify;
@@ -47,6 +49,36 @@ impl Schedule {
         let name = name.into();
         let id = self.graph.find_block(&name)?;
         Ok(BlockRef::new(id, name))
+    }
+
+    /// All block statements in pre-order (the root block, then its children).
+    pub fn blocks(&self) -> Vec<BlockRef> {
+        let mut blocks = Vec::new();
+        self.collect_blocks(self.graph.root, &mut blocks);
+        blocks
+    }
+
+    fn collect_blocks(&self, id: NodeId, blocks: &mut Vec<BlockRef>) {
+        let Some(node) = self.graph.node(id) else {
+            return;
+        };
+
+        match node.stmt() {
+            arena::Stmt::Block(block_stmt) => {
+                blocks.push(BlockRef::new(id, block_stmt.block.name.clone()));
+                self.collect_blocks(block_stmt.block.body, blocks);
+                if let Some(init) = block_stmt.block.init {
+                    self.collect_blocks(init, blocks);
+                }
+            }
+            arena::Stmt::Seq(children) => {
+                for child in children {
+                    self.collect_blocks(*child, blocks);
+                }
+            }
+            arena::Stmt::For(for_) => self.collect_blocks(for_.body, blocks),
+            arena::Stmt::Store(_) | arena::Stmt::Evaluate(_) => {}
+        }
     }
 
     pub fn get_loops(&self, block_ref: &BlockRef) -> Result<Vec<LoopRef>> {
