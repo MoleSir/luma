@@ -226,7 +226,7 @@ impl<'a> Printer<'a> {
 
     fn emit_for(&mut self, for_: &ForStmt) -> RustResult<()> {
         match for_.kind {
-            ForKind::Parallel => {
+            ForKind::Parallel | ForKind::Bind(_) => {
                 self.needs_parallel = true;
                 self.line("// ForKind::Parallel");
             }

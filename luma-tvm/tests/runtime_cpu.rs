@@ -359,8 +359,8 @@ fn parallel_schedule_without_openmp() {
     let block = schedule.get_block("C").unwrap();
     let loop_var = schedule.get_loops(&block).unwrap()[0].clone();
     let (outer, inner) = schedule.split(&loop_var, 2).unwrap();
-    schedule.parallel(outer).unwrap();
-    schedule.vectorize(inner).unwrap();
+    schedule.parallel(&outer).unwrap();
+    schedule.vectorize(&inner).unwrap();
     let func = schedule.function().unwrap();
 
     let options = CCompileOptions { openmp: OpenMpPolicy::Disable, ..Default::default() };

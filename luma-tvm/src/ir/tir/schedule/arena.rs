@@ -118,7 +118,7 @@ impl Graph {
     }
 
     /// Allocate a detached node (`parent == None`).
-    pub(crate) fn alloc(&mut self, stmt: Stmt) -> NodeId {
+    pub(crate) fn alloc_node(&mut self, stmt: Stmt) -> NodeId {
         let id = NodeId::from_index(self.nodes.len());
         self.nodes.push(Some(Node { parent: None, stmt }));
         id
@@ -238,6 +238,98 @@ impl Graph {
         let node = self.node_mut(child).ok_or_else(|| Error::MalformedIr(format!("node {child} is missing")))?;
         node.parent = parent;
         Ok(())
+    }
+
+    pub(crate) fn is_strict_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
+        let mut current = self.node(node).and_then(Node::parent);
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            current = self.node(id).and_then(Node::parent);
+        }
+        false
+    }
+
+    /// Detach `id` from a `Seq` parent. Other parent kinds are rejected for now.
+    pub(crate) fn detach(&mut self, id: NodeId) -> Result<()> {
+        let parent = self.node(id).and_then(Node::parent).ok_or_else(|| Error::MalformedIr(format!("node {id} has no parent")))?;
+        let parent_node = self.node_mut(parent).ok_or_else(|| Error::MalformedIr(format!("parent node {parent} is missing")))?;
+        match &mut parent_node.stmt {
+            Stmt::Seq(children) => {
+                let position = children
+                    .iter()
+                    .position(|child| *child == id)
+                    .ok_or_else(|| Error::MalformedIr(format!("node {id} is not a child of {parent}")))?;
+                children.remove(position);
+            }
+            _ => {
+                return Err(Error::Unsupported("detaching a node requires a Seq parent".to_string()));
+            }
+        }
+        self.set_parent(id, None)?;
+        Ok(())
+    }
+
+    /// Replace every `BufferLoad` of `from` with `to` in the subtree at `id`.
+    pub(crate) fn replace_buffer_loads(&mut self, id: NodeId, from: BufferId, to: BufferId) -> Result<()> {
+        let mut children = Vec::new();
+        let node = self.node_mut(id).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))?;
+        match &mut node.stmt {
+            Stmt::Seq(ids) => children = ids.clone(),
+            Stmt::For(for_) => children.push(for_.body),
+            Stmt::Block(br) => {
+                for value in &mut br.iter_values {
+                    replace_buffer_loads_in_expr(value, from, to);
+                }
+                replace_buffer_loads_in_expr(&mut br.predicate, from, to);
+                children.push(br.block.body);
+                if let Some(init) = br.block.init {
+                    children.push(init);
+                }
+            }
+            Stmt::Store(store) => {
+                for index in &mut store.indices {
+                    replace_buffer_loads_in_expr(index, from, to);
+                }
+                replace_buffer_loads_in_expr(&mut store.value, from, to);
+            }
+            Stmt::Evaluate(expr) => replace_buffer_loads_in_expr(expr, from, to),
+        }
+
+        for child in children {
+            self.replace_buffer_loads(child, from, to)?;
+        }
+        Ok(())
+    }
+}
+
+fn replace_buffer_loads_in_expr(expr: &mut Expr, from: BufferId, to: BufferId) {
+    match expr {
+        Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) | Expr::Var(_) => {}
+        Expr::BufferLoad { buffer, indices } => {
+            if *buffer == from {
+                *buffer = to;
+            }
+            for index in indices {
+                replace_buffer_loads_in_expr(index, from, to);
+            }
+        }
+        Expr::Binary { lhs, rhs, .. } => {
+            replace_buffer_loads_in_expr(lhs, from, to);
+            replace_buffer_loads_in_expr(rhs, from, to);
+        }
+        Expr::Unary { value, .. } => replace_buffer_loads_in_expr(value, from, to),
+        Expr::Cmp { lhs, rhs, .. } => {
+            replace_buffer_loads_in_expr(lhs, from, to);
+            replace_buffer_loads_in_expr(rhs, from, to);
+        }
+        Expr::Select { cond, true_value, false_value } => {
+            replace_buffer_loads_in_expr(cond, from, to);
+            replace_buffer_loads_in_expr(true_value, from, to);
+            replace_buffer_loads_in_expr(false_value, from, to);
+        }
+        Expr::Cast { value, .. } => replace_buffer_loads_in_expr(value, from, to),
     }
 }
 

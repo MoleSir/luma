@@ -521,7 +521,7 @@ mod tests {
 
     #[test]
     fn convenience_constructors() {
-        let buffer = crate::ir::tir::Buffer::new("B", [4], DType::F32);
+        let buffer = crate::ir::tir::Buffer::new_param("B", [4], DType::F32);
         let i = Var::index("i");
         let load = Expr::load(&buffer, [&i]);
         assert!(matches!(load, Expr::BufferLoad { .. }));

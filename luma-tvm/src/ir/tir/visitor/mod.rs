@@ -195,8 +195,8 @@ mod tests {
     }
 
     fn elementwise_stmt() -> Stmt {
-        let a = Buffer::new("A", [4], DType::F32);
-        let b = Buffer::new("B", [4], DType::F32);
+        let a = Buffer::new_param("A", [4], DType::F32);
+        let b = Buffer::new_param("B", [4], DType::F32);
         grid([("i", 4)], |[i]| b.store([i], a.load([i]) + 1.0f32))
     }
 

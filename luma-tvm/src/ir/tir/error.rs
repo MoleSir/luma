@@ -27,6 +27,9 @@ pub enum Error {
     #[error("cannot compute block `{0}` at this loop: {1}")]
     InvalidComputeAt(String, String),
 
+    #[error("cache_read index {index} out of range for block `{block}` with {reads} reads")]
+    CacheReadIndexOutOfRange { block: String, index: usize, reads: usize },
+
     #[error("malformed IR: {0}")]
     MalformedIr(String),
 

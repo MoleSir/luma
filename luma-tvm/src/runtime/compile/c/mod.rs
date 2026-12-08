@@ -393,7 +393,7 @@ mod tests {
 
         let mut builder = FunctionBuilder::new("main");
         let a = builder.param_output("A", [4], DType::F32);
-        let ghost = Buffer::new("ghost", [4], DType::F32);
+        let ghost = Buffer::new_param("ghost", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| {
             let first = a.store([i], 1.0f32);
             let second = ghost.store([i], 2.0f32);

@@ -46,7 +46,7 @@ impl Schedule {
 
             // 只能支持正常的顺序循环自动跳优化
             for lop in &loops {
-                if self.get_loop_kind(lop.clone())? != ForKind::Serial {
+                if self.get_loop_kind(lop)? != ForKind::Serial {
                     continue 'blocks;
                 }
             }
@@ -69,20 +69,20 @@ impl Schedule {
         // 只有一层循环
         if loops.len() == 1 {
             let loop_ref = loops[0].clone();
-            let extent = self.get_loop_extent(loop_ref.clone())?;
+            let extent = self.get_loop_extent(&loop_ref)?;
 
             // extent 是循环长度，找到小于 vector_width 但可以整除 extent 的作为 factor
             if let Some(factor) = divisor_at_most(extent, config.vector_width) {
                 // extent 拆分为 factor 个内循环
                 let (outer, inner) = self.split(&loop_ref, factor)?;
                 // 对所有 extent 并行，对 inner 进行向量化
-                if total >= config.min_parallel_work && self.get_loop_extent(outer.clone())? > 1 {
-                    self.parallel(outer)?;
+                if total >= config.min_parallel_work && self.get_loop_extent(&outer)? > 1 {
+                    self.parallel(&outer)?;
                 }
-                self.vectorize(inner)?;
+                self.vectorize(&inner)?;
             // 找不到合适的 split，保证数量允许的情况下，并行化
             } else if total >= config.min_parallel_work && extent > 1 {
-                self.parallel(loop_ref)?;
+                self.parallel(&loop_ref)?;
             }
             return Ok(());
         }
@@ -90,16 +90,16 @@ impl Schedule {
         // 有多层循环
         let outer = loops[0].clone();
         // 对最外层次的循环尝试并行化
-        if total >= config.min_parallel_work && self.get_loop_extent(outer.clone())? > 1 {
-            self.parallel(outer)?;
+        if total >= config.min_parallel_work && self.get_loop_extent(&outer)? > 1 {
+            self.parallel(&outer)?;
         }
 
         // 对最内层的循环，尝试 split 并向量化 inner
         let inner = loops.last().expect("non-empty loop list").clone();
-        let extent = self.get_loop_extent(inner.clone())?;
+        let extent = self.get_loop_extent(&inner)?;
         if let Some(factor) = divisor_at_most(extent, config.vector_width) {
             let (_, vector) = self.split(&inner, factor)?;
-            self.vectorize(vector)?;
+            self.vectorize(&vector)?;
         }
 
         Ok(())
@@ -130,8 +130,8 @@ impl Schedule {
             let i = loops[0].clone();
             let j = loops[1].clone();
             let k = loops[2].clone();
-            let m = self.get_loop_extent(i.clone())?;
-            let n = self.get_loop_extent(j.clone())?;
+            let m = self.get_loop_extent(&i)?;
+            let n = self.get_loop_extent(&j)?;
 
             // 对外层 i, j 循环尝试 split
             if let (Some(tile_i), Some(tile_j)) = (proper_divisor_at_most(m, config.tile_size), proper_divisor_at_most(n, config.tile_size))
@@ -142,11 +142,11 @@ impl Schedule {
                 self.reorder(block, &[io.clone(), jo.clone(), k, ii.clone(), ji.clone()])?;
 
                 // 应该可以并行最外层
-                if total >= config.min_parallel_work && self.get_loop_extent(io.clone())? > 1 {
-                    self.parallel(io)?;
+                if total >= config.min_parallel_work && self.get_loop_extent(&io)? > 1 {
+                    self.parallel(&io)?;
                 }
                 // 对最内的 j 进行向量化
-                self.vectorize(ji)?;
+                self.vectorize(&ji)?;
                 return Ok(());
             }
         }
@@ -154,8 +154,8 @@ impl Schedule {
         // Generic reduction: parallelize the outermost spatial loop only.
         if spatial_count > 0 && axes.first().is_some_and(|axis| axis.iter_type == IterType::Spatial) {
             let outer = loops[0].clone();
-            if total >= config.min_parallel_work && self.get_loop_extent(outer.clone())? > 1 {
-                self.parallel(outer)?;
+            if total >= config.min_parallel_work && self.get_loop_extent(&outer)? > 1 {
+                self.parallel(&outer)?;
             }
         }
 
@@ -166,7 +166,7 @@ impl Schedule {
     fn loop_work(&self, loops: &[LoopRef]) -> Result<usize> {
         let mut work = 1usize;
         for lop in loops {
-            work = work.saturating_mul(self.get_loop_extent(lop.clone())?);
+            work = work.saturating_mul(self.get_loop_extent(lop)?);
         }
         Ok(work)
     }
@@ -220,11 +220,11 @@ mod tests {
     }
 
     fn loop_extents(schedule: &Schedule, block: &BlockRef) -> Vec<usize> {
-        schedule.get_loops(block).unwrap().into_iter().map(|lop| schedule.get_loop_extent(lop).unwrap()).collect()
+        schedule.get_loops(block).unwrap().into_iter().map(|lop| schedule.get_loop_extent(&lop).unwrap()).collect()
     }
 
     fn loop_kinds(schedule: &Schedule, block: &BlockRef) -> Vec<ForKind> {
-        schedule.get_loops(block).unwrap().into_iter().map(|lop| schedule.get_loop_kind(lop).unwrap()).collect()
+        schedule.get_loops(block).unwrap().into_iter().map(|lop| schedule.get_loop_kind(&lop).unwrap()).collect()
     }
 
     #[test]

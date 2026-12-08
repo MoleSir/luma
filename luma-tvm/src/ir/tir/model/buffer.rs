@@ -2,11 +2,24 @@ use luma_tensor::Shape;
 
 use super::BufferId;
 use crate::ir::TensorType;
+use crate::ir::tir::BufferKind;
 use crate::ir::tir::{Buffer, DType, Error, Expr, Result, Stmt, StoreStmt};
 
 impl Buffer {
-    pub fn new(name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Self {
-        Self { id: BufferId::new(), name: name.into(), ty: TensorType::new(shape.into_iter().collect::<Vec<_>>(), dtype) }
+    pub fn new(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType, kind: BufferKind) -> Self {
+        Self { id: BufferId::new(), name: name.into(), ty: TensorType::new(shape, dtype), kind }
+    }
+
+    pub fn new_param(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+        Buffer::new(name, shape, dtype, BufferKind::Param)
+    }
+
+    pub fn new_local(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+        Buffer::new(name, shape, dtype, BufferKind::Local)
+    }
+
+    pub fn new_shared(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+        Buffer::new(name, shape, dtype, BufferKind::Shared)
     }
 
     pub fn shape(&self) -> &Shape {

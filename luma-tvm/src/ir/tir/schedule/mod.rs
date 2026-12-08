@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
-use crate::ir::AttrValue;
-use crate::ir::tir::expr;
 use crate::ir::tir::{
     Buffer, BufferId, Error, ForKind, Function, Param, Result, Var,
     arena::{Node, NodeId},
 };
+use crate::ir::tir::{BufferKind, Expr, ForBind, IterType, IterVar, expr};
+use crate::ir::{AttrValue, VarType};
 pub mod arena;
 mod auto;
 pub use auto::*;
@@ -56,6 +56,10 @@ impl Schedule {
         let name = name.into();
         let id = self.graph.find_block(&name)?;
         Ok(BlockRef::new(id, name))
+    }
+
+    pub fn get_buffer(&self, id: BufferId) -> Option<&Buffer> {
+        self.buffers.get(&id)
     }
 
     /// All block statements in pre-order (the root block, then its children).
@@ -139,34 +143,38 @@ impl Schedule {
         self.graph.node(id).ok_or_else(|| Error::MalformedIr(format!("node {id} is missing")))
     }
 
-    pub fn get_loop_extent(&self, lop: LoopRef) -> Result<usize> {
+    pub fn get_loop_extent(&self, lop: &LoopRef) -> Result<usize> {
         Ok(self.as_for(lop.id)?.len)
     }
 
-    pub fn get_loop_kind(&self, lop: LoopRef) -> Result<ForKind> {
+    pub fn get_loop_kind(&self, lop: &LoopRef) -> Result<ForKind> {
         Ok(self.as_for(lop.id)?.kind)
     }
 
-    pub fn get_loop_var(&self, lop: LoopRef) -> Result<&Var> {
+    pub fn get_loop_var(&self, lop: &LoopRef) -> Result<&Var> {
         Ok(&self.as_for(lop.id)?.var)
     }
 }
 
 impl Schedule {
-    pub fn parallel(&mut self, lop: LoopRef) -> Result<()> {
-        self.set_loop_kind(&lop, ForKind::Parallel)
+    pub fn parallel(&mut self, lop: &LoopRef) -> Result<()> {
+        self.set_loop_kind(lop, ForKind::Parallel)
     }
 
-    pub fn vectorize(&mut self, lop: LoopRef) -> Result<()> {
-        self.set_loop_kind(&lop, ForKind::Vectorized)
+    pub fn vectorize(&mut self, lop: &LoopRef) -> Result<()> {
+        self.set_loop_kind(lop, ForKind::Vectorized)
     }
 
-    pub fn unroll(&mut self, lop: LoopRef) -> Result<()> {
-        self.set_loop_kind(&lop, ForKind::Unrolled)
+    pub fn unroll(&mut self, lop: &LoopRef) -> Result<()> {
+        self.set_loop_kind(lop, ForKind::Unrolled)
     }
 
-    pub fn serial(&mut self, lop: LoopRef) -> Result<()> {
-        self.set_loop_kind(&lop, ForKind::Serial)
+    pub fn serial(&mut self, lop: &LoopRef) -> Result<()> {
+        self.set_loop_kind(lop, ForKind::Serial)
+    }
+
+    pub fn bind(&mut self, lop: &LoopRef, kind: ForBind) -> Result<()> {
+        self.set_loop_kind(lop, ForKind::Bind(kind))
     }
 
     fn set_loop_kind(&mut self, lop: &LoopRef, kind: ForKind) -> Result<()> {
@@ -212,12 +220,18 @@ impl Schedule {
         }
 
         // 新树：outer(var0, div_ceil) -> inner(var1, factor) -> 旧 body
-        let inner =
-            self.graph
-                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: var1.clone(), len: factor, body: old_body }));
-        let outer =
-            self.graph
-                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: var0.clone(), len: outer_len, body: inner }));
+        let inner = self.graph.alloc_node(arena::Stmt::For(arena::ForStmt {
+            kind: ForKind::Serial,
+            var: var1.clone(),
+            len: factor,
+            body: old_body,
+        }));
+        let outer = self.graph.alloc_node(arena::Stmt::For(arena::ForStmt {
+            kind: ForKind::Serial,
+            var: var0.clone(),
+            len: outer_len,
+            body: inner,
+        }));
 
         // 维护 parent：旧 body -> inner -> outer -> 原 parent/root
         /*
@@ -283,7 +297,7 @@ impl Schedule {
         // 融合后的 For 包住原最内层 body
         let fused =
             self.graph
-                .alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
+                .alloc_node(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: fused_var.clone(), len: total_len, body }));
         self.graph.set_parent(body, Some(fused))?;
         self.graph.replace_child_or_root(parent, lops[0].id, fused)?;
         for lop in lops {
@@ -343,66 +357,245 @@ impl Schedule {
         Ok(())
     }
 
-    pub fn compute_at(&mut self, block: BlockRef, lop: LoopRef) -> Result<()> {
-        let loops = self.get_loops(&block)?;
+    /// Buffers read by a block, in first-use order, excluding buffers the
+    /// block also writes.
+    pub fn block_reads(&self, block: &BlockRef) -> Result<Vec<BufferId>> {
+        let block_stmt = self.as_block_stmt(block.id)?;
+        let mut writes = Vec::new();
+        collect_writes(&self.graph, block_stmt.block.body, &mut writes);
+        if let Some(init) = block_stmt.block.init {
+            collect_writes(&self.graph, init, &mut writes);
+        }
+        let written: HashSet<BufferId> = writes.into_iter().collect();
 
-        // 目标必须是 block 的祖先循环
-        let target_index = loops
-            .iter()
-            .position(|item| item.id == lop.id)
-            .ok_or_else(|| Error::LoopNotAncestor { block: block.name.clone(), loop_: lop.name().to_string() })?;
+        let mut reads = Vec::new();
+        let mut seen = HashSet::new();
+        collect_reads(&self.graph, block_stmt.block.body, &written, &mut seen, &mut reads);
+        if let Some(init) = block_stmt.block.init {
+            collect_reads(&self.graph, init, &written, &mut seen, &mut reads);
+        }
+        Ok(reads)
+    }
 
-        // 已经是目标循环的直接 body，什么都不用做
-        if target_index == loops.len() - 1 {
-            if self.as_for(lop.id)?.body != block.id {
-                return Err(Error::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
+    /// Buffers written by a block, in first-use order.
+    pub fn block_writes(&self, block: &BlockRef) -> Result<Vec<BufferId>> {
+        let block_stmt = self.as_block_stmt(block.id)?;
+        let mut writes = Vec::new();
+        collect_writes(&self.graph, block_stmt.block.body, &mut writes);
+        if let Some(init) = block_stmt.block.init {
+            collect_writes(&self.graph, init, &mut writes);
+        }
+
+        let mut unique = Vec::new();
+        let mut seen = HashSet::new();
+        for buffer in writes {
+            if seen.insert(buffer) {
+                unique.push(buffer);
             }
+        }
+        Ok(unique)
+    }
+
+    pub fn compute_at(&mut self, block: &BlockRef, lop: &LoopRef) -> Result<()> {
+        let loops = self.get_loops(block)?;
+
+        // The block is already inside the target loop: compute_at is a no-op.
+        if loops.iter().any(|ancestor| ancestor.id == lop.id) {
             self.debug_verify();
             return Ok(());
         }
 
-        let target = &loops[target_index];
-        let inner_loops = &loops[target_index + 1..];
-
-        // 只支持 target -> inner_loops -> block 连续嵌套
-        if self.as_for(target.id)?.body != inner_loops[0].id {
-            return Err(Error::Unsupported("compute_at requires a contiguous loop chain".to_string()));
+        // Move the block's own loop chain (all ancestors up to the root Seq).
+        let chain_top = loops.first().map(|ancestor| ancestor.id).unwrap_or(block.id);
+        if self.graph.is_strict_ancestor(chain_top, lop.id) {
+            return Err(Error::InvalidComputeAt(block.name.clone(), "target loop is inside the block".to_string()));
         }
-        for pair in inner_loops.windows(2) {
-            if self.as_for(pair[0].id)?.body != pair[1].id {
-                return Err(Error::Unsupported("compute_at requires a contiguous loop chain".to_string()));
+
+        let target_body = self.as_for(lop.id)?.body;
+        self.graph.detach(chain_top)?;
+
+        if matches!(self.graph.node(target_body).map(|node| node.stmt()), Some(arena::Stmt::Seq(_))) {
+            {
+                let node =
+                    self.graph.node_mut(target_body).ok_or_else(|| Error::MalformedIr(format!("target body {target_body} is missing")))?;
+                let arena::Stmt::Seq(children) = &mut node.stmt else {
+                    unreachable!("target body was checked to be a Seq");
+                };
+                children.insert(0, chain_top);
             }
-        }
-        if self.as_for(inner_loops.last().unwrap().id)?.body != block.id {
-            return Err(Error::Unsupported("compute_at requires the block to be the direct body of the innermost loop".to_string()));
-        }
+            self.graph.set_parent(chain_top, Some(target_body))?;
+        } else {
+            let seq = self.graph.alloc_node(arena::Stmt::Seq(vec![chain_top, target_body]));
+            self.graph.set_parent(chain_top, Some(seq))?;
+            self.graph.set_parent(target_body, Some(seq))?;
+            self.graph.set_parent(seq, Some(lop.id))?;
 
-        // 为内层循环生成新变量，替换 block 里对旧变量的引用
-        let mut new_loops = Vec::with_capacity(inner_loops.len());
-        let mut map = HashMap::new();
-        for lop in inner_loops {
-            let for_ = self.as_for(lop.id)?;
-            let var = Var::new(for_.var.name.clone(), for_.var.vtype);
-            map.insert(for_.var.id, var.expr());
-            new_loops.push((var, for_.len));
-        }
-        self.graph.substitute(block.id, &map)?;
-
-        // 从内到外重建新链，最内层包住 block
-        let mut current = block.id;
-        for (var, len) in new_loops.into_iter().rev() {
-            let id = self.graph.alloc(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var, len, body: current }));
-            self.graph.set_parent(current, Some(id))?;
-            current = id;
-        }
-
-        // 用新链替换 target 下的旧内层链，并删除旧循环
-        self.graph.replace_child_or_root(Some(target.id), inner_loops[0].id, current)?;
-        for lop in inner_loops {
-            self.graph.tombstone(lop.id);
+            let target = self.graph.node_mut(lop.id).ok_or_else(|| Error::MalformedIr(format!("loop {lop:?} is missing")))?;
+            let arena::Stmt::For(for_) = &mut target.stmt else {
+                return Err(Error::MalformedIr(format!("node {} is not a loop", lop.id)));
+            };
+            for_.body = seq;
         }
 
         self.debug_verify();
         Ok(())
+    }
+}
+
+impl Schedule {
+    /// Cache the `read_index`-th buffer read by `block` into a new buffer.
+    ///
+    /// The copy block is created at the root scope; use [`Schedule::compute_at`]
+    /// to move it under a specific loop. Loads of the source buffer in
+    /// `block` are rewritten to read from the cache.
+    pub fn cache_read(&mut self, block: &BlockRef, read_index: usize, kind: BufferKind) -> Result<BlockRef> {
+        if kind == BufferKind::Param {
+            return Err(Error::Unsupported("cache_read requires a Local or Shared cache".to_string()));
+        }
+
+        let reads = self.block_reads(block)?;
+        let source_id = *reads.get(read_index).ok_or_else(|| Error::CacheReadIndexOutOfRange {
+            block: block.name.clone(),
+            index: read_index,
+            reads: reads.len(),
+        })?;
+        let source = self
+            .buffers
+            .get(&source_id)
+            .cloned()
+            .ok_or_else(|| Error::MalformedIr(format!("buffer {source_id:?} is not declared")))?;
+        let cache_name = format!("{}_{}", source.name, kind);
+        if self.get_block(&cache_name).is_ok() {
+            return Err(Error::DuplicateBlockName(cache_name));
+        }
+
+        let cache = Buffer::new(cache_name.clone(), source.shape().clone(), source.dtype(), kind);
+        self.buffers.insert(cache.id, cache.clone());
+
+        let dims = source.shape().dims().to_vec();
+        let iter_vars: Vec<IterVar> = dims
+            .iter()
+            .enumerate()
+            .map(|(index, &len)| IterVar { var: Var::new(format!("v{index}"), VarType::Index), len, iter_type: IterType::Spatial })
+            .collect();
+        let loop_vars: Vec<Var> = dims.iter().enumerate().map(|(index, _)| Var::new(format!("ax{index}"), VarType::Index)).collect();
+
+        let indices: Vec<Expr> = iter_vars.iter().map(|iter| iter.var.expr()).collect();
+        let value = Expr::BufferLoad { buffer: source_id, indices: indices.clone() };
+        let store = self.graph.alloc_node(arena::Stmt::Store(arena::StoreStmt { buffer: cache.id, indices, value }));
+
+        let cache_block = arena::Block { name: cache_name.clone(), iter_vars, body: store, init: None, alloc_buffers: vec![] };
+        let block_stmt = arena::Stmt::Block(arena::BlockStmt {
+            iter_values: loop_vars.iter().map(Var::expr).collect(),
+            predicate: Expr::BoolImm(true),
+            block: cache_block,
+        });
+        let block_node = self.graph.alloc_node(block_stmt);
+        self.graph.set_parent(store, Some(block_node))?;
+
+        // Build the copy loop nest from the innermost axis outwards.
+        let mut chain = block_node;
+        for (var, len) in loop_vars.iter().zip(dims.iter()).rev() {
+            let for_ =
+                self.graph
+                    .alloc_node(arena::Stmt::For(arena::ForStmt { kind: ForKind::Serial, var: var.clone(), len: *len, body: chain }));
+            self.graph.set_parent(chain, Some(for_))?;
+            chain = for_;
+        }
+
+        // Insert the copy chain before the existing function body.
+        let old_root = self.graph.root;
+        let new_root = self.graph.alloc_node(arena::Stmt::Seq(vec![chain, old_root]));
+        self.graph.set_parent(chain, Some(new_root))?;
+        self.graph.set_parent(old_root, Some(new_root))?;
+        self.graph.root = new_root;
+
+        // The consumer now reads the cache instead of the original buffer.
+        self.graph.replace_buffer_loads(block.id, source_id, cache.id)?;
+
+        self.debug_verify();
+        Ok(BlockRef::new(block_node, cache_name))
+    }
+}
+
+fn collect_writes(graph: &arena::Graph, id: NodeId, writes: &mut Vec<BufferId>) {
+    let Some(node) = graph.node(id) else {
+        return;
+    };
+    match node.stmt() {
+        arena::Stmt::Seq(children) => {
+            for child in children {
+                collect_writes(graph, *child, writes);
+            }
+        }
+        arena::Stmt::For(for_) => collect_writes(graph, for_.body, writes),
+        arena::Stmt::Block(block) => {
+            collect_writes(graph, block.block.body, writes);
+            if let Some(init) = block.block.init {
+                collect_writes(graph, init, writes);
+            }
+        }
+        arena::Stmt::Store(store) => writes.push(store.buffer),
+        arena::Stmt::Evaluate(_) => {}
+    }
+}
+
+fn collect_reads(graph: &arena::Graph, id: NodeId, written: &HashSet<BufferId>, seen: &mut HashSet<BufferId>, reads: &mut Vec<BufferId>) {
+    let Some(node) = graph.node(id) else {
+        return;
+    };
+    match node.stmt() {
+        arena::Stmt::Seq(children) => {
+            for child in children {
+                collect_reads(graph, *child, written, seen, reads);
+            }
+        }
+        arena::Stmt::For(for_) => collect_reads(graph, for_.body, written, seen, reads),
+        arena::Stmt::Block(block) => {
+            for value in &block.iter_values {
+                collect_expr_reads(value, written, seen, reads);
+            }
+            collect_expr_reads(&block.predicate, written, seen, reads);
+            collect_reads(graph, block.block.body, written, seen, reads);
+            if let Some(init) = block.block.init {
+                collect_reads(graph, init, written, seen, reads);
+            }
+        }
+        arena::Stmt::Store(store) => {
+            for index in &store.indices {
+                collect_expr_reads(index, written, seen, reads);
+            }
+            collect_expr_reads(&store.value, written, seen, reads);
+        }
+        arena::Stmt::Evaluate(expr) => collect_expr_reads(expr, written, seen, reads),
+    }
+}
+
+fn collect_expr_reads(expr: &Expr, written: &HashSet<BufferId>, seen: &mut HashSet<BufferId>, reads: &mut Vec<BufferId>) {
+    match expr {
+        Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) | Expr::Var(_) => {}
+        Expr::BufferLoad { buffer, indices } => {
+            if !written.contains(buffer) && seen.insert(*buffer) {
+                reads.push(*buffer);
+            }
+            for index in indices {
+                collect_expr_reads(index, written, seen, reads);
+            }
+        }
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_expr_reads(lhs, written, seen, reads);
+            collect_expr_reads(rhs, written, seen, reads);
+        }
+        Expr::Unary { value, .. } => collect_expr_reads(value, written, seen, reads),
+        Expr::Cmp { lhs, rhs, .. } => {
+            collect_expr_reads(lhs, written, seen, reads);
+            collect_expr_reads(rhs, written, seen, reads);
+        }
+        Expr::Select { cond, true_value, false_value } => {
+            collect_expr_reads(cond, written, seen, reads);
+            collect_expr_reads(true_value, written, seen, reads);
+            collect_expr_reads(false_value, written, seen, reads);
+        }
+        Expr::Cast { value, .. } => collect_expr_reads(value, written, seen, reads),
     }
 }

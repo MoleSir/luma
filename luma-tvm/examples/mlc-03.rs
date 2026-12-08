@@ -1,9 +1,9 @@
 use luma_tvm::{
     Module,
-    ir::{Shape, DType, TensorType, relax, tir},
-    runtime::{VirtualMachine, DynTensor, Tensor, Float},
-    runtime::target::{Cpu, CpuFloatStorage},
+    ir::{DType, Shape, TensorType, relax, tir},
     runtime::c::CCompiledKernel,
+    runtime::target::{Cpu, CpuFloatStorage},
+    runtime::{DynTensor, Float, Tensor, VirtualMachine},
 };
 
 fn main() {

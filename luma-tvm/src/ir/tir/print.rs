@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ir::VarType;
-use crate::ir::tir::{BinaryOp, BufferId, CmpOp, DType, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId};
+use crate::ir::tir::{
+    BinaryOp, BufferId, BufferKind, CmpOp, DType, Expr, FloatUnaryOp, ForKind, Function, IterType, ParamKind, Stmt, UnaryOp, VarId,
+};
 
 // Expression precedence, from loosest to tightest.
 const PREC_OR: u8 = 0;
@@ -170,18 +172,33 @@ impl Printer {
                     self.write_stmt(stmt, indent, out);
                 }
             }
+
+            // for k in T.serial(128):
             Stmt::For(for_) => {
-                let kind = match for_.kind {
-                    ForKind::Serial => "serial",
-                    ForKind::Parallel => "parallel",
-                    ForKind::Vectorized => "vectorized",
-                    ForKind::Unrolled => "unrolled",
-                };
+                if let ForKind::Bind(bind) = &for_.kind {
+                    out.push_str(&pad);
+                    out.push_str(&format!(
+                        "for {} in T.binding({}, target=\"{}\"):\n",
+                        self.var_name(for_.var.id),
+                        for_.len,
+                        bind.as_str()
+                    ));
 
-                out.push_str(&pad);
-                out.push_str(&format!("for {} in T.{}({}):\n", self.var_name(for_.var.id), kind, for_.len));
+                    self.write_stmt(&for_.body, indent + 1, out);
+                } else {
+                    let kind = match for_.kind {
+                        ForKind::Serial => "serial",
+                        ForKind::Parallel => "parallel",
+                        ForKind::Vectorized => "vectorized",
+                        ForKind::Unrolled => "unrolled",
+                        _ => unreachable!(),
+                    };
 
-                self.write_stmt(&for_.body, indent + 1, out);
+                    out.push_str(&pad);
+                    out.push_str(&format!("for {} in T.{}({}):\n", self.var_name(for_.var.id), kind, for_.len));
+
+                    self.write_stmt(&for_.body, indent + 1, out);
+                }
             }
             Stmt::Block(br) => {
                 let block = &br.block;
@@ -247,7 +264,59 @@ impl fmt::Display for Function {
             }
         }
         writeln!(f, "):")?;
+
+        let mut param_buffers = HashSet::new();
+        for param in &self.params {
+            if let Some(buffer) = param.buffer() {
+                param_buffers.insert(buffer.id);
+            }
+        }
+        let mut block_buffers = HashSet::new();
+        collect_block_buffers(&self.body, &mut block_buffers);
+        let mut alloc_buffers: Vec<_> = self
+            .buffers
+            .iter()
+            .filter(|(id, buffer)| !param_buffers.contains(*id) && !block_buffers.contains(*id) && buffer.kind != BufferKind::Param)
+            .collect();
+        alloc_buffers.sort_by_key(|(id, _)| **id);
+        for (_, buffer) in alloc_buffers {
+            let scope = match buffer.kind {
+                BufferKind::Shared => ", scope=\"shared\"",
+                BufferKind::Local => "",
+                BufferKind::Param => "",
+            };
+            writeln!(
+                f,
+                "    {} = T.alloc_buffer({}, \"{}\"{})",
+                buffer.name,
+                printer.shape(buffer.ty.shape.dims()),
+                dtype_name(buffer.ty.dtype),
+                scope
+            )?;
+        }
+
         write!(f, "{}", printer.stmt_at(&self.body, 1))
+    }
+}
+
+fn collect_block_buffers(stmt: &Stmt, buffers: &mut HashSet<BufferId>) {
+    match stmt {
+        Stmt::Seq(stmts) => {
+            for stmt in stmts {
+                collect_block_buffers(stmt, buffers);
+            }
+        }
+        Stmt::For(for_) => collect_block_buffers(&for_.body, buffers),
+        Stmt::Block(block) => {
+            for buffer in &block.block.alloc_buffers {
+                buffers.insert(buffer.id);
+            }
+            collect_block_buffers(&block.block.body, buffers);
+            if let Some(init) = &block.block.init {
+                collect_block_buffers(init, buffers);
+            }
+        }
+        Stmt::Store(_) | Stmt::Evaluate(_) => {}
     }
 }
 

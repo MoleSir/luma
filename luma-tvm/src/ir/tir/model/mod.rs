@@ -9,7 +9,7 @@ use crate::{
     runtime::CompiledKernel,
 };
 pub use expr::*;
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::Display};
 
 // =============================================================================
 // Identifiers and scalar types
@@ -83,11 +83,35 @@ pub enum Expr {
 // Buffers and regions
 // =============================================================================
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BufferKind {
+    Param,
+    Local,
+    Shared,
+}
+
+impl BufferKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BufferKind::Param => "param",
+            BufferKind::Local => "local",
+            BufferKind::Shared => "shared",
+        }
+    }
+}
+
+impl Display for BufferKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Buffer {
     pub id: BufferId,
     pub name: String,
     pub ty: TensorType,
+    pub kind: BufferKind,
 }
 
 // =============================================================================
@@ -125,6 +149,17 @@ pub enum ForKind {
     Parallel,
     Vectorized,
     Unrolled,
+    Bind(ForBind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForBind {
+    BlockIdxX,
+    BlockIdxY,
+    BlockIdxZ,
+    ThreadIdxX,
+    ThreadIdxY,
+    ThreadIdxZ,
 }
 
 // A loop in the executable loop nest.
@@ -265,6 +300,25 @@ impl Function {
     pub fn compile<B: CompiledKernel>(&self, options: &B::Options) -> tir::Result<B> {
         let exe = B::compile(self, options).map_err(|e| tir::Error::Compile(e.to_string()))?;
         Ok(exe)
+    }
+}
+
+impl ForBind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ForBind::BlockIdxX => "blockIdx.x",
+            ForBind::BlockIdxY => "blockIdx.y",
+            ForBind::BlockIdxZ => "blockIdx.z",
+            ForBind::ThreadIdxX => "threadIdx.x",
+            ForBind::ThreadIdxY => "threadIdx.y",
+            ForBind::ThreadIdxZ => "threadIdx.z",
+        }
+    }
+}
+
+impl Display for ForBind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
     }
 }
 

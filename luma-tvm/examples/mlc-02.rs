@@ -7,6 +7,7 @@ use luma_tvm::{
 use std::time::Instant;
 
 fn main() {
+    println!("{}", tir_matmul_relu().unwrap());
     if let Err(err) = compile_and_run() {
         eprintln!("{}", err);
     }
@@ -102,6 +103,7 @@ fn tir_matmul() -> anyhow::Result<tir::Function> {
     });
 
     let function = builder.build(body);
+    println!("{}", function);
     Ok(function)
 }
 

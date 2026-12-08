@@ -50,8 +50,8 @@ fn scheduled_elementwise_runs() {
     let block = schedule.get_block("C").unwrap();
     let loop_var = schedule.get_loops(&block).unwrap()[0].clone();
     let (outer, inner) = schedule.split(&loop_var, 2).unwrap();
-    schedule.parallel(outer).unwrap();
-    schedule.vectorize(inner).unwrap();
+    schedule.parallel(&outer).unwrap();
+    schedule.vectorize(&inner).unwrap();
     let func = schedule.function().unwrap();
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
 

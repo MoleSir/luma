@@ -1,12 +1,12 @@
 mod compile;
 mod error;
-mod vm;
 pub mod target;
+mod vm;
+use crate::Module;
 pub use compile::*;
 pub use error::*;
+pub use luma_tensor::{Bool, DynTensor, Float, Int, Tensor};
 pub use vm::*;
-pub use luma_tensor::{DynTensor, Tensor, Float, Int, Bool};
-use crate::Module;
 
 pub struct ModuleRuntime<C: CompiledKernel> {
     execute: VMExecutable<C>,

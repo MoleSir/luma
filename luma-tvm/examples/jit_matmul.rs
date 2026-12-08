@@ -22,8 +22,8 @@ fn main() {
     let (io, ii) = schedule.split(&loops[0], 32).unwrap();
     let (jo, ji) = schedule.split(&loops[1], 32).unwrap();
     schedule.reorder(&block, &[io.clone(), jo.clone(), loops[2].clone(), ii.clone(), ji.clone()]).unwrap();
-    schedule.parallel(io).unwrap();
-    schedule.vectorize(ji).unwrap();
+    schedule.parallel(&io).unwrap();
+    schedule.vectorize(&ji).unwrap();
     let func = schedule.function().unwrap();
     println!("{func}");
 

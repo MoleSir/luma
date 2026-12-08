@@ -27,11 +27,11 @@ fn arena_plumbing_works() {
     let loops = schedule.get_loops(&c).unwrap();
     assert_eq!(loops.len(), 3);
     let i = loops[0].clone();
-    assert_eq!(schedule.get_loop_extent(i.clone()).unwrap(), 128);
-    assert_eq!(schedule.get_loop_kind(i.clone()).unwrap(), ForKind::Serial);
+    assert_eq!(schedule.get_loop_extent(&i).unwrap(), 128);
+    assert_eq!(schedule.get_loop_kind(&i).unwrap(), ForKind::Serial);
 
-    schedule.parallel(i.clone()).unwrap();
-    assert_eq!(schedule.get_loop_kind(i).unwrap(), ForKind::Parallel);
+    schedule.parallel(&i).unwrap();
+    assert_eq!(schedule.get_loop_kind(&i).unwrap(), ForKind::Parallel);
 
     // Round-trip through the tree representation keeps working.
     let func = schedule.function().expect("");
@@ -45,9 +45,9 @@ fn split_gemm_i() {
     let i = schedule.get_loops(&c).unwrap()[0].clone();
 
     let (io, ii) = schedule.split(&i, 32).unwrap();
-    assert_eq!(schedule.get_loop_extent(io).unwrap(), 4);
-    assert_eq!(schedule.get_loop_extent(ii).unwrap(), 32);
-    assert!(schedule.get_loop_kind(i).is_err());
+    assert_eq!(schedule.get_loop_extent(&io).unwrap(), 4);
+    assert_eq!(schedule.get_loop_extent(&ii).unwrap(), 32);
+    assert!(schedule.get_loop_kind(&i).is_err());
 
     let loops = schedule.get_loops(&c).unwrap();
     assert_eq!(loops.len(), 4);
@@ -101,10 +101,10 @@ fn fuse_gemm_i_j() {
     let (i, j) = (loops[0].clone(), loops[1].clone());
 
     let ij = schedule.fuse(&[i.clone(), j.clone()]).unwrap();
-    assert_eq!(schedule.get_loop_extent(ij.clone()).unwrap(), 16384);
-    assert_eq!(schedule.get_loop_kind(ij).unwrap(), ForKind::Serial);
-    assert!(schedule.get_loop_kind(i).is_err());
-    assert!(schedule.get_loop_kind(j).is_err());
+    assert_eq!(schedule.get_loop_extent(&ij).unwrap(), 16384);
+    assert_eq!(schedule.get_loop_kind(&ij).unwrap(), ForKind::Serial);
+    assert!(schedule.get_loop_kind(&i).is_err());
+    assert!(schedule.get_loop_kind(&j).is_err());
 
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_fused", "k"]);
@@ -128,29 +128,92 @@ fn fuse_rejects_invalid_chain() {
 }
 
 #[test]
-fn compute_at_gemm_j() {
+fn compute_at_ancestor_is_noop() {
     let mut schedule = Schedule::new(gemm()).unwrap();
     let c = schedule.get_block("C").unwrap();
     let loops = schedule.get_loops(&c).unwrap();
     let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
-    let old_k_id = k.id();
+    let ids: Vec<_> = loops.iter().map(|lop| lop.id()).collect();
 
-    schedule.compute_at(c.clone(), j.clone()).unwrap();
+    schedule.compute_at(&c, &j).unwrap();
 
-    // 旧 k 被重建，i/j 仍然有效
-    assert!(schedule.get_loop_kind(k).is_err());
-    assert!(schedule.get_loop_kind(i).is_ok());
-    assert!(schedule.get_loop_kind(j.clone()).is_ok());
-
-    // j 的 body 现在是新的 k 循环
-    assert_ne!(schedule.as_for(j.id()).unwrap().body, old_k_id);
-
-    let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
-    assert_eq!(names, vec!["i", "j", "k"]);
+    assert_eq!(schedule.get_loops(&c).unwrap().iter().map(|lop| lop.id()).collect::<Vec<_>>(), ids);
+    assert!(schedule.get_loop_kind(&i).is_ok());
+    assert!(schedule.get_loop_kind(&j).is_ok());
+    assert!(schedule.get_loop_kind(&k).is_ok());
 
     let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for k in T.serial(128):"), "{text}");
     assert!(text.contains("vk = T.axis.reduce(128, k)"), "{text}");
+}
+
+#[test]
+fn block_reads_and_writes() {
+    let schedule = Schedule::new(gemm()).unwrap();
+    let c = schedule.get_block("C").unwrap();
+
+    let reads = schedule.block_reads(&c).unwrap();
+    let writes = schedule.block_writes(&c).unwrap();
+    let names = |ids: &[BufferId]| ids.iter().map(|id| schedule.get_buffer(*id).unwrap().name.clone()).collect::<Vec<_>>();
+
+    assert_eq!(names(&reads), vec!["A", "B"]);
+    assert_eq!(names(&writes), vec!["C"]);
+}
+
+#[test]
+fn cache_read_creates_copy_and_rewrites_loads() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let c = schedule.get_block("C").unwrap();
+
+    let a_shared = schedule.cache_read(&c, 0, BufferKind::Shared).unwrap();
+
+    let names: Vec<_> = schedule.get_loops(&a_shared).unwrap().iter().map(|lop| lop.name().to_string()).collect();
+    assert_eq!(names, vec!["ax0", "ax1"]);
+    assert!(schedule.blocks().iter().any(|block| block.name() == "A_shared"));
+
+    let text = schedule.function().unwrap().to_string();
+    assert!(text.contains("with T.block(\"A_shared\")"), "{text}");
+    assert!(text.contains("A_shared[v0, v1] = A[v0, v1]"), "{text}");
+    assert!(text.contains("A_shared[vi, vk] * B[vk, vj]"), "{text}");
+    assert!(!text.contains("C[vi, vj] = A[vi, vk]"), "{text}");
+}
+
+#[test]
+fn compute_at_moves_cache_copy_under_loop() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let c = schedule.get_block("C").unwrap();
+    let loops = schedule.get_loops(&c).unwrap();
+    let k = loops[2].clone();
+
+    let a_shared = schedule.cache_read(&c, 0, BufferKind::Shared).unwrap();
+    schedule.compute_at(&a_shared, &k).unwrap();
+
+    let names: Vec<_> = schedule.get_loops(&a_shared).unwrap().iter().map(|lop| lop.name().to_string()).collect();
+    assert_eq!(names, vec!["i", "j", "k", "ax0", "ax1"]);
+
+    let body = schedule.as_for(k.id()).unwrap().body;
+    assert!(matches!(
+        schedule.graph.node(body).map(|node| node.stmt()),
+        Some(arena::Stmt::Seq(children)) if children.len() == 2
+    ));
+
+    let text = schedule.function().unwrap().to_string();
+    let copy = text.find("with T.block(\"A_shared\")").unwrap();
+    let compute = text.find("with T.block(\"C\")").unwrap();
+    assert!(copy < compute, "{text}");
+}
+
+#[test]
+fn bind_sets_loop_kind() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let c = schedule.get_block("C").unwrap();
+    let i = schedule.get_loops(&c).unwrap()[0].clone();
+
+    schedule.bind(&i, ForBind::BlockIdxX).unwrap();
+    assert_eq!(schedule.get_loop_kind(&i).unwrap(), ForKind::Bind(ForBind::BlockIdxX));
+
+    let text = schedule.function().unwrap().to_string();
+    assert!(text.contains("target=\"blockIdx.x\""), "{text}");
 }
 
 #[test]
@@ -167,8 +230,8 @@ fn split_nondivisible_uses_predicate() {
     let i = schedule.get_loops(&c).unwrap()[0].clone();
 
     let (io, ii) = schedule.split(&i, 48).unwrap();
-    assert_eq!(schedule.get_loop_extent(io).unwrap(), 3);
-    assert_eq!(schedule.get_loop_extent(ii).unwrap(), 48);
+    assert_eq!(schedule.get_loop_extent(&io).unwrap(), 3);
+    assert_eq!(schedule.get_loop_extent(&ii).unwrap(), 48);
 
     let text = schedule.function().unwrap().to_string();
     assert!(text.contains("for i_0 in T.serial(3):"), "{text}");
@@ -187,11 +250,11 @@ fn combined_split_reorder_parallel_vectorize() {
     let (io, ii) = schedule.split(&i, 32).unwrap();
     let (jo, ji) = schedule.split(&j, 32).unwrap();
     schedule.reorder(&c, &[io.clone(), jo.clone(), k.clone(), ii.clone(), ji.clone()]).unwrap();
-    schedule.parallel(io.clone()).unwrap();
-    schedule.vectorize(ji.clone()).unwrap();
+    schedule.parallel(&io).unwrap();
+    schedule.vectorize(&ji).unwrap();
 
-    assert!(schedule.get_loop_kind(i).is_err());
-    assert!(schedule.get_loop_kind(j).is_err());
+    assert!(schedule.get_loop_kind(&i).is_err());
+    assert!(schedule.get_loop_kind(&j).is_err());
 
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_0", "j_0", "k", "i_1", "j_1"]);
@@ -207,19 +270,19 @@ fn combined_split_reorder_parallel_vectorize() {
 }
 
 #[test]
-fn compute_at_after_split() {
+fn compute_at_after_split_is_noop() {
     let mut schedule = Schedule::new(gemm()).unwrap();
     let c = schedule.get_block("C").unwrap();
     let loops = schedule.get_loops(&c).unwrap();
     let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
 
     let (io, ii) = schedule.split(&i, 32).unwrap();
-    schedule.compute_at(c.clone(), io.clone()).unwrap();
+    schedule.compute_at(&c, &io).unwrap();
 
-    assert!(schedule.get_loop_kind(io).is_ok());
-    assert!(schedule.get_loop_kind(ii).is_err());
-    assert!(schedule.get_loop_kind(j).is_err());
-    assert!(schedule.get_loop_kind(k).is_err());
+    assert!(schedule.get_loop_kind(&io).is_ok());
+    assert!(schedule.get_loop_kind(&ii).is_ok());
+    assert!(schedule.get_loop_kind(&j).is_ok());
+    assert!(schedule.get_loop_kind(&k).is_ok());
 
     let names: Vec<_> = schedule.get_loops(&c).unwrap().iter().map(|lop| lop.name().to_string()).collect();
     assert_eq!(names, vec!["i_0", "i_1", "j", "k"]);

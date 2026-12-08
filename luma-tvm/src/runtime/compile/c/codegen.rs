@@ -220,7 +220,7 @@ impl<'a> Printer<'a> {
 
     fn emit_for(&mut self, for_: &ForStmt) -> CCompileResult<()> {
         match for_.kind {
-            ForKind::Parallel => {
+            ForKind::Parallel | ForKind::Bind(_) => {
                 self.needs_parallel = true;
                 self.line("#ifdef _OPENMP");
                 self.line("#pragma omp parallel for");
@@ -743,7 +743,7 @@ mod tests {
         let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param_tensor("A", [4], DType::F32);
         let c = func_builder.param_output("C", [4], DType::F32);
-        let temp = Buffer::new("temp", [4], DType::F32);
+        let temp = Buffer::new_param("temp", [4], DType::F32);
 
         let body = grid([("i", 4)], |[i]| {
             let mut block = BlockBuilder::new();
@@ -764,7 +764,7 @@ mod tests {
         let mut func_builder = FunctionBuilder::new("main");
         let a = func_builder.param_tensor("A", [4], DType::F32);
         let c = func_builder.param_output("C", [4], DType::F32);
-        let temp = Buffer::new("temp", [4], DType::F32);
+        let temp = Buffer::new_param("temp", [4], DType::F32);
 
         let body = grid([("i", 4)], |[i]| {
             let mut block = BlockBuilder::new();

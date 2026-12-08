@@ -135,7 +135,9 @@ impl Schedule {
     }
 
     pub(crate) fn debug_verify(&self) {
-        debug_assert!(self.verify().is_ok(), "schedule invariants violated");
+        if let Err(err) = self.verify() {
+            debug_assert!(false, "schedule invariants violated: {err}");
+        }
     }
 
     pub(crate) fn is_predicable(&self, id: NodeId) -> Result<bool> {

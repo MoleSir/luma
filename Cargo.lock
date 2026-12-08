@@ -1423,6 +1423,7 @@ dependencies = [
  "libloading 0.8.9",
  "luma-cpu",
  "luma-tensor",
+ "parking_lot",
  "rand",
  "tempfile",
  "thiserror 2.0.19",

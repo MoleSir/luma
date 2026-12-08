@@ -111,8 +111,8 @@ mod tests {
 
     #[test]
     fn written_buffers_covers_body_and_init() {
-        let a = Buffer::new("A", [2], DType::F32);
-        let b = Buffer::new("B", [2], DType::F32);
+        let a = Buffer::new_param("A", [2], DType::F32);
+        let b = Buffer::new_param("B", [2], DType::F32);
         let block = Block {
             name: "root".to_string(),
             iter_vars: Vec::new(),

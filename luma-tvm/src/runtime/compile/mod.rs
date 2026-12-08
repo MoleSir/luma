@@ -74,10 +74,8 @@ impl<B: CompiledKernel> VMExecutable<B> {
                 kernel_indices.insert(module_func.name.clone(), index);
                 kernel_names.push(module_func.name.clone());
                 kernels.push(kernel);
-                tir_entries.insert(
-                    module_func.name.clone(), 
-                    TirEntry { kernel: index, params: func.params.iter().map(tir_param).collect() }
-                );
+                tir_entries
+                    .insert(module_func.name.clone(), TirEntry { kernel: index, params: func.params.iter().map(tir_param).collect() });
             }
         }
 

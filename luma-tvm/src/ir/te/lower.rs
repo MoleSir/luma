@@ -275,7 +275,7 @@ impl<'a> Lowering<'a> {
                 };
                 let name = self.unique_temp_name(stage_name);
                 let shape: Vec<usize> = spatial_axes.iter().map(|axis| axis.len).collect();
-                let temp = Buffer::new(name.clone(), shape, dtype);
+                let temp = Buffer::new_local(name.clone(), shape, dtype);
                 self.alloc_buffers.push(temp.clone());
 
                 let reduced = self.lower_expr(value, spatial_axes, &name)?;

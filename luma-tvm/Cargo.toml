@@ -13,7 +13,8 @@ luma-cpu = { workspace = true }
 thiserror = { workspace = true }
 libloading = { workspace = true }
 tempfile = { workspace = true }
-anyhow = "1.0"
+anyhow = { workspace = true }
+parking_lot = { workspace = true, features = ["arc_lock"] }
 
 [dev-dependencies]
 rand = { workspace = true }

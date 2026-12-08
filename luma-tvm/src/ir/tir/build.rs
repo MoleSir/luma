@@ -1,6 +1,7 @@
+use crate::ir::Shape;
 use crate::ir::tir::{
-    AttrValue, Block, BlockStmt, Buffer, BufferId, DType, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, ParamKind, Result, Stmt,
-    Var,
+    AttrValue, Block, BlockStmt, Buffer, BufferId, BufferKind, DType, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, ParamKind,
+    Result, Stmt, Var,
 };
 use std::collections::HashMap;
 
@@ -127,8 +128,8 @@ impl FunctionBuilder {
     }
 
     /// Declare an input tensor parameter and return its buffer handle.
-    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
-        let buffer = Buffer::new(name, shape, dtype);
+    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+        let buffer = Buffer::new_param(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Input(buffer.clone())));
         self.buffers.insert(buffer.id, buffer.clone());
@@ -136,8 +137,8 @@ impl FunctionBuilder {
     }
 
     /// Declare an output tensor parameter and return its buffer handle.
-    pub fn param_output(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
-        let buffer = Buffer::new(name, shape, dtype);
+    pub fn param_output(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+        let buffer = Buffer::new_param(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Output(buffer.clone())));
         self.buffers.insert(buffer.id, buffer.clone());
@@ -152,10 +153,16 @@ impl FunctionBuilder {
         var
     }
 
-    /// Allocate a buffer visible in the function, e.g. for a shared-memory
-    /// staging buffer.
-    pub fn alloc_buffer(&mut self, name: impl Into<String>, shape: impl IntoIterator<Item = usize>, dtype: DType) -> Buffer {
-        let buffer = Buffer::new(name, shape, dtype);
+    /// Allocate a function-scoped local buffer.
+    pub fn alloc_buffer(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+        let buffer = Buffer::new_local(name, shape, dtype);
+        self.buffers.insert(buffer.id, buffer.clone());
+        buffer
+    }
+
+    /// Allocate a function-scoped buffer with an explicit kind.
+    pub fn alloc_buffer_kind(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType, kind: BufferKind) -> Buffer {
+        let buffer = Buffer::new(name, shape, dtype, kind);
         self.buffers.insert(buffer.id, buffer.clone());
         buffer
     }
@@ -193,9 +200,9 @@ mod tests {
 
     fn gemm_buffers() -> (Buffer, Buffer, Buffer) {
         (
-            Buffer::new("A", [128, 128], DType::F32),
-            Buffer::new("B", [128, 128], DType::F32),
-            Buffer::new("C", [128, 128], DType::F32),
+            Buffer::new_param("A", [128, 128], DType::F32),
+            Buffer::new_param("B", [128, 128], DType::F32),
+            Buffer::new_param("C", [128, 128], DType::F32),
         )
     }
 
