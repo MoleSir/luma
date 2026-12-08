@@ -1,11 +1,11 @@
 mod compile;
 mod error;
 mod vm;
+pub mod target;
 pub use compile::*;
 pub use error::*;
-use luma_tensor::DynTensor;
 pub use vm::*;
-
+pub use luma_tensor::{DynTensor, Tensor, Float, Int, Bool};
 use crate::Module;
 
 pub struct ModuleRuntime<C: CompiledKernel> {
