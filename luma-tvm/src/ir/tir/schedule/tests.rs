@@ -188,8 +188,9 @@ fn compute_at_moves_cache_copy_under_loop() {
     let a_shared = schedule.cache_read(&c, 0, BufferKind::Shared).unwrap();
     schedule.compute_at(&a_shared, &k).unwrap();
 
+    // A[i, k] is needed once per k iteration, so no copy loops are needed.
     let names: Vec<_> = schedule.get_loops(&a_shared).unwrap().iter().map(|lop| lop.name().to_string()).collect();
-    assert_eq!(names, vec!["i", "j", "k", "ax0", "ax1"]);
+    assert_eq!(names, vec!["i", "j", "k"]);
 
     let body = schedule.as_for(k.id()).unwrap().body;
     assert!(matches!(
@@ -201,6 +202,42 @@ fn compute_at_moves_cache_copy_under_loop() {
     let copy = text.find("with T.block(\"A_shared\")").unwrap();
     let compute = text.find("with T.block(\"C\")").unwrap();
     assert!(copy < compute, "{text}");
+    assert!(text.contains("v0 = T.axis.spatial(128, i)"), "{text}");
+    assert!(text.contains("v1 = T.axis.spatial(128, k)"), "{text}");
+}
+
+#[test]
+fn cache_read_region_inference_uses_target_loop() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let c = schedule.get_block("C").unwrap();
+    let loops = schedule.get_loops(&c).unwrap();
+    let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
+
+    let (i0, i1) = schedule.split(&i, 16).unwrap();
+    let (j0, j1) = schedule.split(&j, 16).unwrap();
+    let (k0, k1) = schedule.split(&k, 16).unwrap();
+    schedule.reorder(&c, &[i0.clone(), j0.clone(), i1.clone(), j1.clone(), k0.clone(), k1.clone()]).unwrap();
+    schedule.bind(&i1, ForBind::ThreadIdxY).unwrap();
+    schedule.bind(&j1, ForBind::ThreadIdxX).unwrap();
+
+    let a_shared = schedule.cache_read(&c, 0, BufferKind::Shared).unwrap();
+    schedule.compute_at(&a_shared, &k0).unwrap();
+    let b_shared = schedule.cache_read(&c, 1, BufferKind::Shared).unwrap();
+    schedule.compute_at(&b_shared, &k0).unwrap();
+
+    let loops = schedule.get_loops(&a_shared).unwrap();
+    let names: Vec<_> = loops.iter().map(|lop| lop.name().to_string()).collect();
+    assert_eq!(names, vec!["i_0", "j_0", "i_1", "j_1", "k_0", "ax0", "ax1"]);
+    assert_eq!(schedule.get_loop_extent(&loops[loops.len() - 2]).unwrap(), 16);
+    assert_eq!(schedule.get_loop_extent(&loops[loops.len() - 1]).unwrap(), 16);
+
+    let text = schedule.function().unwrap().to_string();
+    assert!(text.contains("v0 = T.axis.spatial(128, i_0 * 16 + ax0)"), "{text}");
+    assert!(text.contains("v1 = T.axis.spatial(128, k_0 * 16 + ax1)"), "{text}");
+    assert!(text.contains("A_shared[v0, v1] = A[v0, v1]"), "{text}");
+    assert!(text.contains("v0 = T.axis.spatial(128, k_0 * 16 + ax0)"), "{text}");
+    assert!(text.contains("v1 = T.axis.spatial(128, j_0 * 16 + ax1)"), "{text}");
+    assert!(text.contains("B_shared[v0, v1] = B[v0, v1]"), "{text}");
 }
 
 #[test]
