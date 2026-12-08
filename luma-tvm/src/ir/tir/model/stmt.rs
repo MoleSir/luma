@@ -114,7 +114,7 @@ mod tests {
         let a = Buffer::new_param("A", [2], DType::F32);
         let b = Buffer::new_param("B", [2], DType::F32);
         let block = Block {
-            name: "root".to_string(),
+            name: "root".into(),
             iter_vars: Vec::new(),
             body: Box::new(a.store([0usize], 1.0f32)),
             init: Some(Box::new(b.store([0usize], 2.0f32))),

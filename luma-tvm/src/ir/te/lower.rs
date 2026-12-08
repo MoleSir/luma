@@ -109,7 +109,7 @@ impl<'a> Lowering<'a> {
             if self.used_names.contains("root") {
                 return Err(Error::DuplicateName("root".to_string()));
             }
-            let root = Block { name: "root".to_string(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
+            let root = Block { name: "root".into(), iter_vars: Vec::new(), body: Box::new(body), init: None, alloc_buffers };
             Stmt::Block(BlockStmt { iter_values: Vec::new(), predicate: TirExpr::BoolImm(true), block: Box::new(root) })
         };
 
@@ -149,7 +149,7 @@ impl<'a> Lowering<'a> {
             // Reduce 恰好是整个 compute 的根时，直接把它实现为输出 buffer 的 reduction block。
             Expr::Reduce { kind, value, axis } => {
                 if axis.iter_type != IterType::Reduce {
-                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.to_string()));
                 }
                 if !value.collect_reduce_axes().is_empty() {
                     return Err(Error::Unsupported("nested reduction is not supported".to_string()));
@@ -169,7 +169,7 @@ impl<'a> Lowering<'a> {
                 let identity = reduce_identity(*kind, output.dtype())?;
                 let init = output.store(spatial_indices.clone(), identity);
                 let block = Block {
-                    name: tensor.name().to_string(),
+                    name: tensor.name().into(),
                     iter_vars,
                     body: Box::new(output.store(spatial_indices, combined)),
                     init: Some(Box::new(init)),
@@ -182,7 +182,7 @@ impl<'a> Lowering<'a> {
                 let lowered = self.lower_expr(body, &compute.spatial_axes, tensor.name())?;
                 let indices: Vec<TirExpr> = compute.spatial_axes.iter().map(|iter_var| TirExpr::Var(iter_var.var.id)).collect();
                 let block = Block {
-                    name: tensor.name().to_string(),
+                    name: tensor.name().into(),
                     iter_vars: compute.spatial_axes.clone(),
                     body: Box::new(output.store(indices, lowered.value)),
                     init: None,
@@ -260,10 +260,10 @@ impl<'a> Lowering<'a> {
             }
             Expr::Reduce { kind, value, axis } => {
                 if axis.iter_type != IterType::Reduce {
-                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.to_string()));
                 }
                 if spatial_axes.iter().any(|spatial| spatial.var.id == axis.var.id) {
-                    return Err(Error::InvalidReduceAxis(axis.var.name.clone()));
+                    return Err(Error::InvalidReduceAxis(axis.var.name.to_string()));
                 }
                 if !value.collect_reduce_axes().is_empty() {
                     return Err(Error::Unsupported("nested reduction is not supported".to_string()));
@@ -292,7 +292,7 @@ impl<'a> Lowering<'a> {
                 let identity = reduce_identity(*kind, dtype)?;
                 let init = temp.store(indices.clone(), identity);
                 let block = Block {
-                    name,
+                    name: name.into(),
                     iter_vars,
                     body: Box::new(temp.store(indices, combined)),
                     init: Some(Box::new(init)),

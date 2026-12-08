@@ -39,7 +39,7 @@ where
     Ok(Tensor { node: Rc::new(node) })
 }
 
-pub fn reduce_axis(name: impl Into<String>, len: usize) -> IterVar {
+pub fn reduce_axis(name: impl Into<std::sync::Arc<str>>, len: usize) -> IterVar {
     IterVar { var: Var::index(name), len, iter_type: IterType::Reduce }
 }
 

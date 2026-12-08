@@ -1,6 +1,7 @@
 use crate::ir::tir;
 use crate::ir::tir::{Buffer, BufferId, Error, Expr, ForKind, IterVar, LoopRef, Result, Var, VarId};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Arena node index.
 ///
@@ -57,7 +58,7 @@ pub enum Stmt {
 /// Flattened `crate::ir::tir::Block`: `body` and `init` are node ids.
 #[derive(Clone, Debug)]
 pub struct Block {
-    pub name: String,
+    pub name: Arc<str>,
     pub iter_vars: Vec<IterVar>,
     pub body: NodeId,
     pub init: Option<NodeId>,
@@ -414,7 +415,7 @@ fn find_block(arena: &Graph, id: NodeId, name: &str) -> Option<NodeId> {
     let node = arena.node(id)?;
     match node.stmt() {
         Stmt::Block(br) => {
-            if br.block.name == name {
+            if br.block.name.as_ref() == name {
                 return Some(id);
             }
             find_block(arena, br.block.body, name).or_else(|| br.block.init.and_then(|init| find_block(arena, init, name)))

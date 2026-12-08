@@ -9,7 +9,7 @@ use crate::{
     runtime::CompiledKernel,
 };
 pub use expr::*;
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::HashMap, fmt::Display, sync::Arc};
 
 // =============================================================================
 // Identifiers and scalar types
@@ -21,12 +21,12 @@ define_id!(BufferId);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Var {
     pub id: VarId,
-    pub name: String,
+    pub name: Arc<str>,
     pub vtype: VarType,
 }
 
 impl Var {
-    pub fn new(name: impl Into<String>, vtype: impl Into<VarType>) -> Self {
+    pub fn new(name: impl Into<Arc<str>>, vtype: impl Into<VarType>) -> Self {
         Self { id: VarId::new(), name: name.into(), vtype: vtype.into() }
     }
 }
@@ -109,7 +109,7 @@ impl Display for BufferKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Buffer {
     pub id: BufferId,
-    pub name: String,
+    pub name: Arc<str>,
     pub ty: TensorType,
     pub kind: BufferKind,
 }
@@ -203,7 +203,7 @@ pub enum Stmt {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
-    pub name: String,
+    pub name: Arc<str>,
 
     // Logical iteration axes owned by this computation.
     pub iter_vars: Vec<IterVar>,
@@ -256,7 +256,7 @@ impl ParamKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub index: usize,
-    pub name: String,
+    pub name: Arc<str>,
     pub kind: ParamKind,
 }
 

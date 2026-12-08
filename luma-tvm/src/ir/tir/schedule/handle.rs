@@ -1,5 +1,6 @@
 use crate::ir::tir::{Var, schedule::arena};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Handle to an `arena::Stmt::Block` node.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -7,16 +8,16 @@ pub struct BlockRef {
     /// 指向 graph.nodes 中的位置（一定是一个 BlockStmt）
     pub(super) id: arena::NodeId,
     /// block 的名称
-    pub(super) name: String,
+    pub(super) name: Arc<str>,
 }
 
 impl BlockRef {
-    pub(super) fn new(id: arena::NodeId, name: String) -> Self {
-        Self { id, name }
+    pub(super) fn new(id: arena::NodeId, name: impl Into<Arc<str>>) -> Self {
+        Self { id, name: name.into() }
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_ref()
     }
 
     pub fn id(&self) -> arena::NodeId {
@@ -43,7 +44,7 @@ impl LoopRef {
     }
 
     pub fn name(&self) -> &str {
-        &self.var.name
+        self.var.name.as_ref()
     }
 
     pub fn id(&self) -> arena::NodeId {

@@ -54,8 +54,8 @@ impl Schedule {
                 scope.remove(&for_.var.id);
             }
             arena::Stmt::Block(br) => {
-                if !block_names.insert(br.block.name.clone()) {
-                    return Err(Error::DuplicateBlockName(br.block.name.clone()));
+                if !block_names.insert(br.block.name.to_string()) {
+                    return Err(Error::DuplicateBlockName(br.block.name.to_string()));
                 }
                 if br.iter_values.len() != br.block.iter_vars.len() {
                     return Err(Error::MalformedIr(format!(

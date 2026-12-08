@@ -51,10 +51,10 @@ impl Schedule {
 }
 
 impl Schedule {
-    pub fn get_block(&self, name: impl Into<String>) -> Result<BlockRef> {
+    pub fn get_block(&self, name: impl Into<std::sync::Arc<str>>) -> Result<BlockRef> {
         // 根据 name 找到 node
         let name = name.into();
-        let id = self.graph.find_block(&name)?;
+        let id = self.graph.find_block(name.as_ref())?;
         Ok(BlockRef::new(id, name))
     }
 
@@ -94,7 +94,7 @@ impl Schedule {
 
     pub fn get_loops(&self, block_ref: &BlockRef) -> Result<Vec<LoopRef>> {
         // 根据 ref 中的 id 找到 node
-        let node = self.graph.node(block_ref.id).ok_or_else(|| Error::BlockNotFound(block_ref.name.clone()))?;
+        let node = self.graph.node(block_ref.id).ok_or_else(|| Error::BlockNotFound(block_ref.name.to_string()))?;
 
         // node 类型必须是 BlockStmt
         if !matches!(node.stmt(), arena::Stmt::Block(_)) {
@@ -178,7 +178,7 @@ impl Schedule {
     }
 
     fn set_loop_kind(&mut self, lop: &LoopRef, kind: ForKind) -> Result<()> {
-        let node = self.graph.node_mut(lop.id).ok_or_else(|| Error::LoopNotFound(lop.var.name.clone()))?;
+        let node = self.graph.node_mut(lop.id).ok_or_else(|| Error::LoopNotFound(lop.var.name.to_string()))?;
         match &mut node.stmt {
             arena::Stmt::For(for_) => for_.kind = kind,
             _ => return Err(Error::MalformedIr(format!("node {} is not a loop", lop.id))),
@@ -319,7 +319,7 @@ impl Schedule {
         sorted_new.sort();
         sorted_old.sort();
         if sorted_new != sorted_old {
-            return Err(Error::InvalidReorder(block_ref.name.clone()));
+            return Err(Error::InvalidReorder(block_ref.name.to_string()));
         }
 
         if old_loops.is_empty() {
@@ -329,7 +329,7 @@ impl Schedule {
         // 只支持连续嵌套的 For 链
         for pair in old_loops.windows(2) {
             if self.as_for(pair[0])?.body != pair[1] {
-                return Err(Error::InvalidReorder(block_ref.name.clone()));
+                return Err(Error::InvalidReorder(block_ref.name.to_string()));
             }
         }
 
@@ -408,7 +408,7 @@ impl Schedule {
         // Move the block's own loop chain (all ancestors up to the root Seq).
         let chain_top = loops.first().map(|ancestor| ancestor.id).unwrap_or(block.id);
         if self.graph.is_strict_ancestor(chain_top, lop.id) {
-            return Err(Error::InvalidComputeAt(block.name.clone(), "target loop is inside the block".to_string()));
+            return Err(Error::InvalidComputeAt(block.name.to_string(), "target loop is inside the block".to_string()));
         }
 
         let target_body = self.as_for(lop.id)?.body;
@@ -455,7 +455,7 @@ impl Schedule {
 
         let reads = self.block_reads(block)?;
         let source_id = *reads.get(read_index).ok_or_else(|| Error::CacheReadIndexOutOfRange {
-            block: block.name.clone(),
+            block: block.name.to_string(),
             index: read_index,
             reads: reads.len(),
         })?;
@@ -465,7 +465,7 @@ impl Schedule {
             .cloned()
             .ok_or_else(|| Error::MalformedIr(format!("buffer {source_id:?} is not declared")))?;
         let cache_name = format!("{}_{}", source.name, kind);
-        if self.get_block(&cache_name).is_ok() {
+        if self.get_block(cache_name.as_str()).is_ok() {
             return Err(Error::DuplicateBlockName(cache_name));
         }
 
@@ -484,7 +484,7 @@ impl Schedule {
         let value = Expr::BufferLoad { buffer: source_id, indices: indices.clone() };
         let store = self.graph.alloc_node(arena::Stmt::Store(arena::StoreStmt { buffer: cache.id, indices, value }));
 
-        let cache_block = arena::Block { name: cache_name.clone(), iter_vars, body: store, init: None, alloc_buffers: vec![] };
+        let cache_block = arena::Block { name: cache_name.clone().into(), iter_vars, body: store, init: None, alloc_buffers: vec![] };
         let block_stmt = arena::Stmt::Block(arena::BlockStmt {
             iter_values: loop_vars.iter().map(Var::expr).collect(),
             predicate: Expr::BoolImm(true),

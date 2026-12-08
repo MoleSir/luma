@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use luma_tensor::Shape;
 
 use super::BufferId;
@@ -6,19 +8,19 @@ use crate::ir::tir::BufferKind;
 use crate::ir::tir::{Buffer, DType, Error, Expr, Result, Stmt, StoreStmt};
 
 impl Buffer {
-    pub fn new(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType, kind: BufferKind) -> Self {
+    pub fn new(name: impl Into<Arc<str>>, shape: impl Into<Shape>, dtype: DType, kind: BufferKind) -> Self {
         Self { id: BufferId::new(), name: name.into(), ty: TensorType::new(shape, dtype), kind }
     }
 
-    pub fn new_param(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+    pub fn new_param(name: impl Into<Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Self {
         Buffer::new(name, shape, dtype, BufferKind::Param)
     }
 
-    pub fn new_local(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+    pub fn new_local(name: impl Into<Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Self {
         Buffer::new(name, shape, dtype, BufferKind::Local)
     }
 
-    pub fn new_shared(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
+    pub fn new_shared(name: impl Into<Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Self {
         Buffer::new(name, shape, dtype, BufferKind::Shared)
     }
 
@@ -45,7 +47,7 @@ impl Buffer {
     // 给 N 维度的 Buffer 传入 N 个 Expr 作为索引，返回对应的全局索引
     pub fn linearize(&self, indices: &[Expr]) -> Result<Expr> {
         if indices.len() != self.ty.shape.rank() {
-            return Err(Error::IndexCountMismatch { buffer: self.name.clone(), expected: self.ty.shape.rank(), got: indices.len() });
+            return Err(Error::IndexCountMismatch { buffer: self.name.to_string(), expected: self.ty.shape.rank(), got: indices.len() });
         }
         let mut offset = Expr::index(0);
         for (index, &stride) in indices.iter().zip(self.ty.shape.dims()) {

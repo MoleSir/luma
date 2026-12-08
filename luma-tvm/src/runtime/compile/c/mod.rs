@@ -149,7 +149,7 @@ impl CompiledKernel for CCompiledKernel {
         // one output buffer must exist.
         for param in params {
             if let ParamKind::Scalar(var) = &param.kind {
-                return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.clone(), dtype: var.vtype });
+                return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.to_string(), dtype: var.vtype });
             }
         }
         if !params.iter().any(|param| param.is_output()) {
@@ -239,7 +239,7 @@ impl CCompiledKernel {
                     continue;
                 }
                 if args[index].is_null() {
-                    return Err(CCompileError::NullArgument { index, name: param.name.clone(), numel });
+                    return Err(CCompileError::NullArgument { index, name: param.name.to_string(), numel });
                 }
                 non_empty.push((index, args[index]));
             }

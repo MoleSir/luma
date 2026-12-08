@@ -154,7 +154,7 @@ fn block_reads_and_writes() {
 
     let reads = schedule.block_reads(&c).unwrap();
     let writes = schedule.block_writes(&c).unwrap();
-    let names = |ids: &[BufferId]| ids.iter().map(|id| schedule.get_buffer(*id).unwrap().name.clone()).collect::<Vec<_>>();
+    let names = |ids: &[BufferId]| ids.iter().map(|id| schedule.get_buffer(*id).unwrap().name.to_string()).collect::<Vec<_>>();
 
     assert_eq!(names(&reads), vec!["A", "B"]);
     assert_eq!(names(&writes), vec!["C"]);

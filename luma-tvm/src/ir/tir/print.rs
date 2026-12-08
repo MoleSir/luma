@@ -30,15 +30,15 @@ impl Printer {
         for param in &func.params {
             match &param.kind {
                 ParamKind::Scalar(var) => {
-                    printer.var_names.insert(var.id, var.name.clone());
+                    printer.var_names.insert(var.id, var.name.to_string());
                 }
                 ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
-                    printer.buffer_names.insert(buffer.id, buffer.name.clone());
+                    printer.buffer_names.insert(buffer.id, buffer.name.to_string());
                 }
             }
         }
         for buffer in func.buffers.values() {
-            printer.buffer_names.insert(buffer.id, buffer.name.clone());
+            printer.buffer_names.insert(buffer.id, buffer.name.to_string());
         }
         printer.collect_stmt(&func.body);
 
@@ -53,16 +53,16 @@ impl Printer {
                 }
             }
             Stmt::For(for_) => {
-                self.var_names.entry(for_.var.id).or_insert_with(|| for_.var.name.clone());
+                self.var_names.entry(for_.var.id).or_insert_with(|| for_.var.name.to_string());
                 self.collect_stmt(&for_.body);
             }
             Stmt::Block(br) => {
                 let block = &br.block;
                 for iter in &block.iter_vars {
-                    self.var_names.entry(iter.var.id).or_insert_with(|| iter.var.name.clone());
+                    self.var_names.entry(iter.var.id).or_insert_with(|| iter.var.name.to_string());
                 }
                 for buffer in &block.alloc_buffers {
-                    self.buffer_names.entry(buffer.id).or_insert_with(|| buffer.name.clone());
+                    self.buffer_names.entry(buffer.id).or_insert_with(|| buffer.name.to_string());
                 }
                 self.collect_stmt(&block.body);
                 if let Some(init) = &block.init {

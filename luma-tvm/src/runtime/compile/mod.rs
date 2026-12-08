@@ -129,7 +129,7 @@ fn tir_param(param: &tir::Param) -> TirParam {
     match &param.kind {
         tir::ParamKind::Input(buffer) => TirParam::Input(buffer.ty.clone()),
         tir::ParamKind::Output(buffer) => TirParam::Output(buffer.ty.clone()),
-        tir::ParamKind::Scalar(var) => TirParam::Scalar { name: var.name.clone(), vtype: var.vtype },
+        tir::ParamKind::Scalar(var) => TirParam::Scalar { name: var.name.to_string(), vtype: var.vtype },
     }
 }
 

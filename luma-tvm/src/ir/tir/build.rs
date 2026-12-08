@@ -43,14 +43,14 @@ impl BlockBuilder {
         Self { axes: Vec::new(), init: None, alloc_buffers: Vec::new(), predicate: None, body: None }
     }
 
-    pub fn spatial_axis(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
+    pub fn spatial_axis(&mut self, name: impl Into<std::sync::Arc<str>>, len: usize, value: impl Into<Expr>) -> Var {
         let iter = IterVar::spatial(name, len);
         let var = iter.var.clone();
         self.axes.push((iter, value.into()));
         var
     }
 
-    pub fn reduce_axis(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
+    pub fn reduce_axis(&mut self, name: impl Into<std::sync::Arc<str>>, len: usize, value: impl Into<Expr>) -> Var {
         let iter = IterVar::reduce(name, len);
         let var = iter.var.clone();
         self.axes.push((iter, value.into()));
@@ -78,12 +78,12 @@ impl BlockBuilder {
         self
     }
 
-    pub fn build(self, name: impl Into<String>) -> Result<Stmt> {
+    pub fn build(self, name: impl Into<std::sync::Arc<str>>) -> Result<Stmt> {
         let name = name.into();
         let BlockBuilder { axes, init, alloc_buffers, predicate, body } = self;
 
         // 取出 body 计算部分
-        let body = body.ok_or_else(|| Error::MissingBody(name.clone()))?;
+        let body = body.ok_or_else(|| Error::MissingBody(name.to_string()))?;
 
         // 拆开对应的 itervar 和 expr
         let mut domains = HashMap::new();
@@ -128,7 +128,7 @@ impl FunctionBuilder {
     }
 
     /// Declare an input tensor parameter and return its buffer handle.
-    pub fn param_tensor(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+    pub fn param_tensor(&mut self, name: impl Into<std::sync::Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
         let buffer = Buffer::new_param(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Input(buffer.clone())));
@@ -137,7 +137,7 @@ impl FunctionBuilder {
     }
 
     /// Declare an output tensor parameter and return its buffer handle.
-    pub fn param_output(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+    pub fn param_output(&mut self, name: impl Into<std::sync::Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
         let buffer = Buffer::new_param(name, shape, dtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Output(buffer.clone())));
@@ -146,7 +146,7 @@ impl FunctionBuilder {
     }
 
     /// Declare a scalar parameter.
-    pub fn param_scalar(&mut self, name: impl Into<String>, vtype: impl Into<crate::ir::VarType>) -> Var {
+    pub fn param_scalar(&mut self, name: impl Into<std::sync::Arc<str>>, vtype: impl Into<crate::ir::VarType>) -> Var {
         let var = Var::new(name, vtype);
         let index = self.params.len();
         self.params.push(Param::new(index, ParamKind::Scalar(var.clone())));
@@ -154,14 +154,20 @@ impl FunctionBuilder {
     }
 
     /// Allocate a function-scoped local buffer.
-    pub fn alloc_buffer(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
+    pub fn alloc_buffer(&mut self, name: impl Into<std::sync::Arc<str>>, shape: impl Into<Shape>, dtype: DType) -> Buffer {
         let buffer = Buffer::new_local(name, shape, dtype);
         self.buffers.insert(buffer.id, buffer.clone());
         buffer
     }
 
     /// Allocate a function-scoped buffer with an explicit kind.
-    pub fn alloc_buffer_kind(&mut self, name: impl Into<String>, shape: impl Into<Shape>, dtype: DType, kind: BufferKind) -> Buffer {
+    pub fn alloc_buffer_kind(
+        &mut self,
+        name: impl Into<std::sync::Arc<str>>,
+        shape: impl Into<Shape>,
+        dtype: DType,
+        kind: BufferKind,
+    ) -> Buffer {
         let buffer = Buffer::new(name, shape, dtype, kind);
         self.buffers.insert(buffer.id, buffer.clone());
         buffer
