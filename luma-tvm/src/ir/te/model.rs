@@ -1,8 +1,6 @@
 use luma_tensor::Shape;
-
 use super::{Error, Result};
-use crate::ir::tir::{IterVar, Var, VarId};
-use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType};
+use crate::ir::{tirx, BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -22,14 +20,14 @@ pub enum Expr {
     FloatImm { dtype: FloatDType, value: f64 },
     Index(usize),
     BoolImm(bool),
-    Var { id: VarId, vtype: VarType },
+    Var { var: tirx::Var, vtype: VarType },
     Load { tensor: Tensor, indices: Vec<Expr> },
     Binary { op: BinaryOp, lhs: Box<Expr>, rhs: Box<Expr> },
     Unary { op: UnaryOp, value: Box<Expr> },
     Cmp { op: CmpOp, lhs: Box<Expr>, rhs: Box<Expr> },
     Select { cond: Box<Expr>, true_value: Box<Expr>, false_value: Box<Expr> },
     Cast { vtype: VarType, value: Box<Expr> },
-    Reduce { kind: ReduceKind, value: Box<Expr>, axis: IterVar },
+    Reduce { kind: ReduceKind, value: Box<Expr>, axis: tirx::IterVar },
 }
 
 #[derive(Clone)]
@@ -53,7 +51,7 @@ pub(crate) struct PlaceholderOp {
 }
 
 pub(crate) struct ComputeOp {
-    pub(crate) spatial_axes: Vec<IterVar>, // var 来自 compute 闭包的 &[Var]
+    pub(crate) spatial_axes: Vec<tirx::IterVar>, // var 来自 compute 闭包的 &[Var]
     pub(crate) body: Expr,
 }
 
@@ -190,14 +188,14 @@ impl Expr {
         }
     }
 
-    pub fn collect_reduce_axes(&self) -> Vec<IterVar> {
+    pub fn collect_reduce_axes(&self) -> Vec<tirx::IterVar> {
         let mut axes = Vec::new();
         let mut seen = HashSet::new();
         self.collect_reduce_axes_into(&mut axes, &mut seen);
         axes
     }
 
-    fn collect_reduce_axes_into(&self, axes: &mut Vec<IterVar>, seen: &mut HashSet<VarId>) {
+    fn collect_reduce_axes_into(&self, axes: &mut Vec<tirx::IterVar>, seen: &mut HashSet<tirx::Var>) {
         match self {
             Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) | Expr::Var { .. } => {}
             Expr::Load { indices, .. } => {
@@ -223,7 +221,7 @@ impl Expr {
             }
             Expr::Cast { value, .. } => value.collect_reduce_axes_into(axes, seen),
             Expr::Reduce { value, axis, .. } => {
-                if seen.insert(axis.var.id) {
+                if seen.insert(axis.var.clone()) {
                     axes.push(axis.clone());
                 }
                 value.collect_reduce_axes_into(axes, seen);
@@ -273,15 +271,16 @@ fn promote_vtype(lhs: VarType, rhs: VarType) -> Result<VarType> {
 // Conversions and operators
 // =============================================================================
 
-impl From<&Var> for Expr {
-    fn from(var: &Var) -> Self {
-        Expr::Var { id: var.id, vtype: var.vtype }
+impl From<&tirx::Var> for Expr {
+    fn from(var: &tirx::Var) -> Self {
+        Expr::Var { var: var.clone(), vtype: var.vtype }
     }
 }
 
-impl From<Var> for Expr {
-    fn from(var: Var) -> Self {
-        Expr::Var { id: var.id, vtype: var.vtype }
+impl From<tirx::Var> for Expr {
+    fn from(var: tirx::Var) -> Self {
+        let vtype = var.vtype;
+        Expr::Var { var, vtype }
     }
 }
 

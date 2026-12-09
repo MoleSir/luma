@@ -1,7 +1,7 @@
 mod error;
 mod validate;
 use crate::{
-    ir::{relax, tir},
+    ir::{relax, tirx},
     runtime::{CompiledKernel, RuntimeResult, VMExecutable},
 };
 pub use error::{ModuleError, ModuleResult};
@@ -15,7 +15,7 @@ pub struct Module {
 /// A function body stored in a [`crate::module::Module`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum FuncBody {
-    Tir(tir::Function),
+    Tir(tirx::Function),
     Relax(relax::Function),
 }
 
@@ -40,7 +40,7 @@ impl Module {
     }
 
     /// Add a TIR function under its own name.
-    pub fn add_tir(&mut self, func: tir::Function) -> ModuleResult<()> {
+    pub fn add_tir(&mut self, func: tirx::Function) -> ModuleResult<()> {
         self.add(FuncBody::Tir(func))
     }
 
@@ -91,13 +91,13 @@ impl Module {
 mod tests {
     use super::*;
 
-    fn empty_tir_function(name: &str) -> tir::Function {
-        tir::Function {
+    fn empty_tir_function(name: &str) -> tirx::Function {
+        tirx::Function {
             name: name.into(),
             params: Vec::new(),
             buffers: Default::default(),
             attrs: Default::default(),
-            body: tir::Stmt::Seq(Vec::new()),
+            body: tirx::Stmt::Seq(Vec::new()),
         }
     }
 

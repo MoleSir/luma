@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use super::{FuncBody, Module, ModuleError, ModuleResult};
 use crate::ir::TensorType;
 use crate::ir::relax::{Expr, Function, Value, ValueType};
-use crate::ir::tir::ParamKind;
+use crate::ir::tirx::ParamKind;
 
 impl Module {
     /// Validate function references, call signatures, entry, and the Relax call graph.
@@ -89,7 +89,7 @@ fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<Value, ValueType>
 
             for (index, (arg, param)) in args.iter().zip(&func.params[..args.len()]).enumerate() {
                 let expected = match &param.kind {
-                    ParamKind::Input(buffer) => ValueType::Tensor(buffer.ty.clone()),
+                    ParamKind::Input(buffer) => ValueType::Tensor(buffer.ty()),
                     ParamKind::Output(_) => {
                         return Err(ModuleError::WrongParamRole { func: callee.clone(), index, expected: "input" });
                     }
@@ -118,10 +118,10 @@ fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<Value, ValueType>
                         return Err(ModuleError::Unsupported("scalar TIR outputs in call_tir".to_string()));
                     }
                 };
-                if out_ty != &buffer.ty {
+                if out_ty != &buffer.ty() {
                     return Err(ModuleError::TypeMismatch {
                         context: format!("output {offset} of call_tir `{}`", target.name),
-                        expected: ValueType::Tensor(buffer.ty.clone()),
+                        expected: ValueType::Tensor(buffer.ty()),
                         got: ValueType::Tensor(out_ty.clone()),
                     });
                 }
@@ -212,21 +212,20 @@ fn check_cycles(edges: &HashMap<String, Vec<String>>) -> ModuleResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::TensorType;
+    use crate::ir::{TensorType, tirx, DType};
     use crate::ir::relax::{Binding, Function as RelaxFunction, FunctionBuilder as RelaxFunctionBuilder, Value};
-    use crate::ir::tir::{self, DType, FunctionBuilder, grid};
     use crate::module::ModuleFunc;
 
     fn tensor_ty() -> ValueType {
         ValueType::tensor([4], DType::F32)
     }
 
-    fn add_tir() -> tir::Function {
-        let mut builder = FunctionBuilder::new("add");
+    fn add_tir() -> tirx::Function {
+        let mut builder = tirx::FunctionBuilder::new("add");
         let a = builder.param_tensor("A", [4], DType::F32);
         let b = builder.param_tensor("B", [4], DType::F32);
         let c = builder.param_output("C", [4], DType::F32);
-        let body = grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
+        let body = tirx::grid([("i", 4)], |[i]| c.store([i], a.load([i]) + b.load([i])));
         builder.build(body)
     }
 

@@ -1,5 +1,5 @@
 use crate::ir::relax;
-use crate::ir::tir;
+use crate::ir::tirx;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModuleError {
@@ -52,7 +52,7 @@ pub enum ModuleError {
     Unsupported(String),
 
     #[error(transparent)]
-    Tir(#[from] tir::Error),
+    Tir(#[from] tirx::Error),
 
     #[error(transparent)]
     Relax(#[from] relax::Error),

@@ -4,8 +4,8 @@ use std::sync::Arc;
 mod error;
 pub use error::*;
 mod lower;
-use crate::ir::Shape;
-use crate::ir::tir::{DType, IterType, IterVar, Var};
+use crate::ir::{Shape, DType};
+use crate::ir::tirx::{IterType, IterVar, Var};
 pub use lower::*;
 pub mod ops;
 
@@ -38,7 +38,7 @@ where
     Ok(Tensor(Arc::new(node)))
 }
 
-pub fn reduce_axis(name: impl Into<std::sync::Arc<str>>, len: usize) -> IterVar {
+pub fn reduce_axis(name: impl Into<String>, len: usize) -> IterVar {
     IterVar { var: Var::index(name), len, iter_type: IterType::Reduce }
 }
 
@@ -60,7 +60,7 @@ pub fn min(value: impl Into<Expr>, axis: IterVar) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{VarType, te, tir::IterType};
+    use crate::ir::{VarType, te, tirx::IterType};
 
     fn gemm() -> (Tensor, Tensor, Tensor) {
         let a = te::placeholder(vec![4, 4], DType::F32, "A").unwrap();

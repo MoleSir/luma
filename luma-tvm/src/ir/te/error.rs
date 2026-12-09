@@ -24,7 +24,7 @@ pub enum Error {
     InvalidAxis(String),
 
     #[error(transparent)]
-    Tir(#[from] crate::ir::tir::Error),
+    Tir(#[from] crate::ir::tirx::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

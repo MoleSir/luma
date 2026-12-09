@@ -4,9 +4,7 @@ use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
 use luma_tvm::ir::TensorType;
 use luma_tvm::ir::relax::{FunctionBuilder as RelaxFunctionBuilder, ValueType};
-use luma_tvm::ir::te;
-use luma_tvm::ir::tir::stmt::seq;
-use luma_tvm::ir::tir::{DType, Function, FunctionBuilder as TirFunctionBuilder, grid};
+use luma_tvm::ir::{DType, te, tirx};
 use luma_tvm::module::Module;
 use luma_tvm::runtime::c::CCompiledKernel;
 use luma_tvm::runtime::{ModuleRuntime, VirtualMachine};
@@ -25,7 +23,7 @@ fn f32_values(tensor: &DynTensor<Cpu>) -> Vec<f32> {
     }
 }
 
-fn add_tir() -> Function {
+fn add_tir() -> tirx::Function {
     let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
@@ -138,12 +136,12 @@ fn executes_tir_entry() {
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 22.0, 33.0, 44.0]);
 }
 
-fn two_output_tir() -> Function {
-    let mut builder = TirFunctionBuilder::new("two");
+fn two_output_tir() -> tirx::Function {
+    let mut builder = tirx::FunctionBuilder::new("two");
     let a = builder.param_tensor("A", [4], DType::F32);
     let c = builder.param_output("C", [4], DType::F32);
     let d = builder.param_output("D", [4], DType::F32);
-    let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
+    let body = tirx::grid([("i", 4)], |[i]| tirx::seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) - 1.0f32)]));
     builder.build(body)
 }
 

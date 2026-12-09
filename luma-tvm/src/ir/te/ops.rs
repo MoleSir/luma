@@ -1,8 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
-use crate::ir::tir::Var;
-use crate::ir::{BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp};
+use crate::ir::{tirx, BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
 
@@ -230,7 +228,7 @@ pub fn unsqueeze(a: &Tensor, dim: usize) -> Result<Tensor> {
 
 fn copy<F>(a: &Tensor, out_shape: Vec<usize>, name: &str, map: F) -> Result<Tensor>
 where
-    F: FnOnce(&[Var]) -> Vec<Expr>,
+    F: FnOnce(&[tirx::Var]) -> Vec<Expr>,
 {
     te::compute(out_shape, unique_name(name), |out_axes| a.at(map(out_axes)))
 }

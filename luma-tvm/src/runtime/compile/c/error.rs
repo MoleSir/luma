@@ -1,4 +1,5 @@
-use crate::ir::tir::{BufferId, DType, VarId};
+use crate::ir::tirx;
+use crate::ir::DType;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CCompileError {
@@ -11,17 +12,17 @@ pub enum CCompileError {
     #[error("unsupported dtype for C lowering: {0:?}")]
     UnsupportedDtype(DType),
 
-    #[error("buffer {0:?} is not registered")]
-    UnknownBuffer(BufferId),
+    #[error("buffer {0} is not registered")]
+    UnknownBuffer(tirx::Buffer),
 
-    #[error("buffer {0:?} is referenced but not declared (not a param or block alloc_buffer)")]
-    UndeclaredBuffer(BufferId),
+    #[error("buffer {0} is referenced but not declared (not a param or block alloc_buffer)")]
+    UndeclaredBuffer(tirx::Buffer),
 
     #[error("function name `{0}` collides with a generated helper function")]
     ReservedSymbol(String),
 
-    #[error("variable {0:?} is not bound")]
-    UnknownVar(VarId),
+    #[error("variable {0} is not bound")]
+    UnknownVar(tirx::Var),
 
     #[error("index count mismatch for buffer `{buffer}`: expected {expected}, got {got}")]
     IndexCountMismatch { buffer: String, expected: usize, got: usize },
@@ -74,8 +75,8 @@ pub enum CCompileError {
     #[error("the kernel has no output buffer")]
     NoOutputs,
 
-    #[error("buffer {0:?} appears more than once in params")]
-    DuplicateParam(BufferId),
+    #[error("buffer {0} appears more than once in params")]
+    DuplicateParam(tirx::Buffer),
 }
 
 pub type CCompileResult<T> = Result<T, CCompileError>;

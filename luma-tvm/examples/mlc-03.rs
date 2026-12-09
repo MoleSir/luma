@@ -1,6 +1,6 @@
 use luma_tvm::{
     Module,
-    ir::{DType, Shape, TensorType, relax, tir},
+    ir::{DType, Shape, TensorType, relax, tirx},
     runtime::c::CCompiledKernel,
     runtime::target::{Cpu, CpuFloatStorage},
     runtime::{DynTensor, Float, Tensor, VirtualMachine},
@@ -67,32 +67,32 @@ fn relax_main(m: usize, n: usize, k: usize) -> anyhow::Result<relax::Function> {
     Ok(builder.build()?)
 }
 
-fn tir_relu(name: &str, n: usize) -> anyhow::Result<tir::Function> {
-    let mut builder = tir::FunctionBuilder::new(name);
+fn tir_relu(name: &str, n: usize) -> anyhow::Result<tirx::Function> {
+    let mut builder = tirx::FunctionBuilder::new(name);
     let x = builder.param_tensor("X", [1, n], DType::F32);
     let y = builder.param_output("Y", [1, n], DType::F32);
 
-    let body = tir::grid([("i", 1), ("j", n)], |[i, j]| {
-        let mut block = tir::BlockBuilder::new();
+    let body = tirx::grid([("i", 1), ("j", n)], |[i, j]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 1, i);
         let vj = block.spatial_axis("vj", n, j);
-        block.body(y.store([&vi, &vj], tir::max(0.0f32, x.load([&vi, &vj]))));
+        block.body(y.store([&vi, &vj], tirx::max(0.0f32, x.load([&vi, &vj]))));
         block.build("Y").unwrap()
     });
 
     Ok(builder.build(body))
 }
 
-fn tir_linear(name: &str, m: usize, n: usize) -> anyhow::Result<tir::Function> {
-    let mut builder = tir::FunctionBuilder::new(name);
+fn tir_linear(name: &str, m: usize, n: usize) -> anyhow::Result<tirx::Function> {
+    let mut builder = tirx::FunctionBuilder::new(name);
     let x = builder.param_tensor("X", [1, m], DType::F32);
     let w = builder.param_tensor("W", [n, m], DType::F32);
     let b = builder.param_tensor("b", [n], DType::F32);
     let y = builder.param_output("Y", [1, n], DType::F32);
     let t = builder.alloc_buffer("T", [1, n], DType::F32);
 
-    let mm = tir::grid([("i", 1), ("j", n), ("kk", m)], |[i, j, kk]| {
-        let mut block = tir::BlockBuilder::new();
+    let mm = tirx::grid([("i", 1), ("j", n), ("kk", m)], |[i, j, kk]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 1, i);
         let vj = block.spatial_axis("vj", n, j);
         let vk = block.reduce_axis("vk", m, kk);
@@ -101,15 +101,15 @@ fn tir_linear(name: &str, m: usize, n: usize) -> anyhow::Result<tir::Function> {
         block.build("T").unwrap()
     });
 
-    let add = tir::grid([("i", 1), ("j", n)], |[i, j]| {
-        let mut block = tir::BlockBuilder::new();
+    let add = tirx::grid([("i", 1), ("j", n)], |[i, j]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 1, i);
         let vj = block.spatial_axis("vj", n, j);
         block.body(y.store([&vi, &vj], t.load([&vi, &vj]) + b.load([&vj])));
         block.build("Y").unwrap()
     });
 
-    Ok(builder.build(tir::Stmt::Seq(vec![mm, add])))
+    Ok(builder.build(tirx::Stmt::Seq(vec![mm, add])))
 }
 
 fn identity(n: usize) -> Vec<f32> {

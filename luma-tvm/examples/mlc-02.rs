@@ -1,7 +1,7 @@
 use luma_cpu::Cpu;
 use luma_tensor::{DynTensor, Float, FloatDType, Tensor};
 use luma_tvm::{
-    ir::{DType, tir},
+    ir::{DType, tirx},
     runtime::{CompiledKernel, c::CCompiledKernel},
 };
 use std::time::Instant;
@@ -63,9 +63,9 @@ fn eval_time<F: FnMut() -> ()>(name: impl Into<String>, mut f: F) {
 }
 
 #[allow(unused)]
-fn tir_schedule(jfactor: usize) -> anyhow::Result<tir::Function> {
+fn tir_schedule(jfactor: usize) -> anyhow::Result<tirx::Function> {
     let func = tir_matmul_relu()?;
-    let mut sch = tir::Schedule::new(func)?;
+    let mut sch = tirx::Schedule::new(func)?;
     let block_y = sch.get_block("Y")?;
     let loops = sch.get_loops(&block_y)?;
     let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
@@ -77,8 +77,8 @@ fn tir_schedule(jfactor: usize) -> anyhow::Result<tir::Function> {
 }
 
 #[allow(unused)]
-fn tir_matmul() -> anyhow::Result<tir::Function> {
-    let mut builder = tir::FunctionBuilder::new("matmul");
+fn tir_matmul() -> anyhow::Result<tirx::Function> {
+    let mut builder = tirx::FunctionBuilder::new("matmul");
 
     // tir 函数参数
     let buf_a = builder.param_tensor("A", [128, 128], DType::F32);
@@ -86,8 +86,8 @@ fn tir_matmul() -> anyhow::Result<tir::Function> {
     let buf_c = builder.param_output("C", [128, 128], DType::F32);
 
     // body 部分
-    let body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut block = tir::BlockBuilder::new();
+    let body = tirx::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 128, i);
         let vj = block.spatial_axis("vj", 128, j);
         let vk = block.reduce_axis("vk", 128, k);
@@ -108,8 +108,8 @@ fn tir_matmul() -> anyhow::Result<tir::Function> {
 }
 
 #[allow(unused)]
-fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
-    let mut builder = tir::FunctionBuilder::new("matmul");
+fn tir_matmul_relu() -> anyhow::Result<tirx::Function> {
+    let mut builder = tirx::FunctionBuilder::new("matmul");
 
     // tir 函数参数
     let buf_a = builder.param_tensor("A", [128, 128], DType::F32);
@@ -120,8 +120,8 @@ fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
     let buf_y = builder.alloc_buffer("Y", [128, 128], DType::F32);
 
     // body 部分
-    let mm_body = tir::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut block = tir::BlockBuilder::new();
+    let mm_body = tirx::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 128, i);
         let vj = block.spatial_axis("vj", 128, j);
         let vk = block.reduce_axis("vk", 128, k);
@@ -136,20 +136,20 @@ fn tir_matmul_relu() -> anyhow::Result<tir::Function> {
         block.build("Y").unwrap()
     });
 
-    let relu_body = tir::grid([("i", 128), ("j", 128)], |[i, j]| {
-        let mut block = tir::BlockBuilder::new();
+    let relu_body = tirx::grid([("i", 128), ("j", 128)], |[i, j]| {
+        let mut block = tirx::BlockBuilder::new();
         let vi = block.spatial_axis("vi", 128, i);
         let vj = block.spatial_axis("vj", 128, j);
 
         let v = buf_y.load([&vi, &vj]);
-        let v = tir::max(0.0, v);
+        let v = tirx::max(0.0, v);
         let body = buf_c.store([&vi, &vj], v);
         block.body(body);
 
         block.build("C").unwrap()
     });
 
-    let function = builder.build(tir::Stmt::Seq(vec![mm_body, relu_body]));
+    let function = builder.build(tirx::Stmt::Seq(vec![mm_body, relu_body]));
     // println!("{}", function);
     Ok(function)
 }

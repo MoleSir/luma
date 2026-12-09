@@ -1,11 +1,8 @@
 mod codegen;
-mod codegenx;
 mod error;
+use crate::ir::{tirx, DType};
 use super::CompiledKernel;
-use crate::ir::tir;
-use crate::ir::tir::{DType, ParamKind};
 pub use codegen::{GenerateC, generate_c};
-pub use codegenx::{GenerateCX, generate_cx};
 pub use error::{CCompileError, CCompileResult};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::DynTensor;
@@ -24,7 +21,7 @@ pub type KernelFn = unsafe extern "C" fn(*mut *mut c_void);
 pub struct CCompiledKernel {
     function_name: String,
     function: KernelFn,
-    params: Vec<tir::Param>,
+    params: Vec<tirx::Param>,
     _library: &'static libloading::Library,
 }
 
@@ -66,7 +63,7 @@ impl CompiledKernel for CCompiledKernel {
     }
 
     #[cfg(unix)]
-    fn compile(func: &tir::Function, options: &Self::Options) -> Result<Self, Self::Error> {
+    fn compile(func: &tirx::Function, options: &Self::Options) -> Result<Self, Self::Error> {
         use libloading::os::unix::{Library as UnixLibrary, RTLD_LOCAL, RTLD_NOW};
 
         let generated = generate_c(func)?;
@@ -150,7 +147,7 @@ impl CompiledKernel for CCompiledKernel {
         // below is stricter: every parameter must be a buffer, and at least
         // one output buffer must exist.
         for param in params {
-            if let ParamKind::Scalar(var) = &param.kind {
+            if let tirx::ParamKind::Scalar(var) = &param.kind {
                 return Err(CCompileError::ScalarParamUnsupported { index: param.index, name: param.name.to_string(), dtype: var.vtype });
             }
         }
@@ -168,12 +165,12 @@ impl CompiledKernel for CCompiledKernel {
         let mut prepared = Vec::with_capacity(args.len());
         for (index, (arg, param)) in args.iter().zip(params).enumerate() {
             let buffer = param.buffer().expect("only tensor params are supported");
-            let expected = data_to_dtype(buffer.ty.dtype)?;
+            let expected = data_to_dtype(buffer.ty().dtype)?;
             if arg.dtype() != expected {
                 return Err(CCompileError::InputDtype { index, expected, got: arg.dtype() });
             }
-            if arg.dims() != buffer.ty.shape.dims() {
-                return Err(CCompileError::InputShape { index, expected: buffer.ty.shape.dims().to_vec(), got: arg.dims().to_vec() });
+            if arg.dims() != buffer.shape().dims() {
+                return Err(CCompileError::InputShape { index, expected: buffer.shape().dims().to_vec(), got: arg.dims().to_vec() });
             }
 
             if param.is_output() {
@@ -235,8 +232,8 @@ impl CCompiledKernel {
 
         let mut non_empty = Vec::new();
         for (index, param) in self.params().iter().enumerate() {
-            if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
-                let numel = buffer.ty.element_count();
+            if let tirx::ParamKind::Input(buffer) | tirx::ParamKind::Output(buffer) = &param.kind {
+                let numel = buffer.ty().element_count();
                 if numel == 0 {
                     continue;
                 }
@@ -261,7 +258,7 @@ impl CCompiledKernel {
         &self.function_name
     }
 
-    pub fn params(&self) -> &[tir::Param] {
+    pub fn params(&self) -> &[tirx::Param] {
         &self.params
     }
 
@@ -276,12 +273,12 @@ impl CCompiledKernel {
     }
 
     #[allow(unused)]
-    pub(crate) fn inputs(&self) -> impl Iterator<Item = &tir::Param> {
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = &tirx::Param> {
         self.params.iter().filter(|param| param.is_input())
     }
 
     #[allow(unused)]
-    pub(crate) fn outputs(&self) -> impl Iterator<Item = &tir::Param> {
+    pub(crate) fn outputs(&self) -> impl Iterator<Item = &tirx::Param> {
         self.params.iter().filter(|param| param.is_output())
     }
 }
@@ -379,29 +376,5 @@ fn prepare_argument<'a>(tensor: &'a DynTensor<Cpu>, writable: bool) -> CCompileR
                 Ok(PreparedArgument::BoolRead { _guard: guard, pointer })
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ir::tir::stmt::seq;
-    use crate::ir::tir::{DType, FunctionBuilder, grid};
-
-    #[test]
-    fn function_builder_alloc_buffer_is_flagged_when_undeclared() {
-        use super::codegen::generate_c;
-        use crate::ir::tir::Buffer;
-
-        let mut builder = FunctionBuilder::new("main");
-        let a = builder.param_output("A", [4], DType::F32);
-        let ghost = Buffer::new_param("ghost", [4], DType::F32);
-        let body = grid([("i", 4)], |[i]| {
-            let first = a.store([i], 1.0f32);
-            let second = ghost.store([i], 2.0f32);
-            seq([first, second])
-        });
-        let func = builder.build(body);
-        assert!(matches!(generate_c(&func), Err(CCompileError::UndeclaredBuffer(_))));
     }
 }

@@ -1,7 +1,6 @@
 pub mod c;
-pub mod rust;
 use crate::{
-    ir::{TensorType, VarType, relax, tir},
+    ir::{TensorType, VarType, relax, tirx},
     module::{FuncBody, Module},
     runtime::{BytecodeFunction, FunctionIndex, Instruction, KernelIndex, Register, RuntimeError, RuntimeResult},
 };
@@ -15,7 +14,7 @@ pub trait CompiledKernel: Sized {
     type Error: std::error::Error;
 
     /// Compile `func` for `device`. The backend instance is the compiled artifact.
-    fn compile(func: &tir::Function, options: &Self::Options) -> Result<Self, Self::Error>;
+    fn compile(func: &tirx::Function, options: &Self::Options) -> Result<Self, Self::Error>;
 
     /// Execute one call with the complete TIR parameter list.
     ///
@@ -121,11 +120,11 @@ impl<B: CompiledKernel> VMExecutable<B> {
     }
 }
 
-fn tir_param(param: &tir::Param) -> TirParam {
+fn tir_param(param: &tirx::Param) -> TirParam {
     match &param.kind {
-        tir::ParamKind::Input(buffer) => TirParam::Input(buffer.ty.clone()),
-        tir::ParamKind::Output(buffer) => TirParam::Output(buffer.ty.clone()),
-        tir::ParamKind::Scalar(var) => TirParam::Scalar { name: var.name.to_string(), vtype: var.vtype },
+        tirx::ParamKind::Input(buffer) => TirParam::Input(buffer.ty()),
+        tirx::ParamKind::Output(buffer) => TirParam::Output(buffer.ty()),
+        tirx::ParamKind::Scalar(var) => TirParam::Scalar { name: var.name.to_string(), vtype: var.vtype },
     }
 }
 

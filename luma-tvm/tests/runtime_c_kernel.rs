@@ -1,19 +1,17 @@
 mod common;
-use luma_tvm::ir::tir::stmt::seq;
-use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, Schedule, grid};
-use luma_tvm::ir::{VarType, te};
+use luma_tvm::ir::{DType, VarType, te, tirx};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::{CCompileError, CCompiledKernel};
 use std::ffi::c_void;
 
-fn elementwise() -> Function {
+fn elementwise() -> tirx::Function {
     let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
-fn matmul() -> Function {
+fn matmul() -> tirx::Function {
     let a = te::placeholder(vec![2, 3], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![3, 2], DType::F32, "B").unwrap();
     let k = te::reduce_axis("k", 3);
@@ -21,7 +19,7 @@ fn matmul() -> Function {
     te::lower(&c).unwrap()
 }
 
-fn chain() -> Function {
+fn chain() -> tirx::Function {
     let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
@@ -46,7 +44,7 @@ fn elementwise_add_runs() {
 #[test]
 fn scheduled_elementwise_runs() {
     require_cc!();
-    let mut schedule = Schedule::new(elementwise()).unwrap();
+    let mut schedule = tirx::Schedule::new(elementwise()).unwrap();
     let block = schedule.get_block("C").unwrap();
     let loop_var = schedule.get_loops(&block).unwrap()[0].clone();
     let (outer, inner) = schedule.split(&loop_var, 2).unwrap();
@@ -150,11 +148,11 @@ fn zero_sized_buffers_are_allowed() {
 #[test]
 fn multiple_outputs_follow_param_order() {
     require_cc!();
-    let mut builder = FunctionBuilder::new("main");
+    let mut builder = tirx::FunctionBuilder::new("main");
     let a = builder.param_tensor("A", [4], DType::F32);
     let c = builder.param_output("C", [4], DType::F32);
     let d = builder.param_output("D", [4], DType::F32);
-    let body = grid([("i", 4)], |[i]| seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
+    let body = tirx::grid([("i", 4)], |[i]| tirx::seq([c.store([i], a.load([i]) + 1.0f32), d.store([i], a.load([i]) * 2.0f32)]));
     let kernel = CCompiledKernel::compile(&builder.build(body), &Default::default()).unwrap();
 
     let mut a = vec![1.0f32, 2.0, 3.0, 4.0];
@@ -169,10 +167,10 @@ fn multiple_outputs_follow_param_order() {
 #[test]
 fn scalar_params_are_passed_through_invoke_raw() {
     require_cc!();
-    let mut builder = FunctionBuilder::new("main");
+    let mut builder = tirx::FunctionBuilder::new("main");
     let a = builder.param_output("A", [4], DType::F32);
     let n = builder.param_scalar("n", VarType::Index);
-    let body = grid([("i", 4)], |[i]| a.store([i], n.expr()));
+    let body = tirx::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let kernel = CCompiledKernel::compile(&builder.build(body), &Default::default()).unwrap();
 
     let mut out = vec![0.0f32; 4];

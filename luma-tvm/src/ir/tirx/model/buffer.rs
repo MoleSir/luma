@@ -1,5 +1,5 @@
 use crate::ir::tirx::{Error, Expr, Result, Stmt, StoreStmt};
-use crate::ir::{DType, Layout, Shape};
+use crate::ir::{DType, Layout, Shape, TensorType};
 use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -31,6 +31,12 @@ impl BufferDataPtr {
 impl Display for BufferDataPtr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
+    }
+}
+
+impl Display for Buffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name)
     }
 }
 
@@ -73,6 +79,10 @@ impl Buffer {
 
     pub fn new_shared(name: impl Into<String>, shape: impl Into<Shape>, dtype: DType) -> Self {
         Buffer::new(name, shape, dtype, BufferKind::Shared)
+    }
+
+    pub fn ty(&self) -> TensorType {
+        TensorType { shape: self.shape().clone(), dtype: self.dtype }
     }
 
     pub fn shape(&self) -> &Shape {

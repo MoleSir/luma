@@ -2,12 +2,13 @@ pub mod buffer;
 pub mod expr;
 pub mod stmt;
 pub mod var;
-use crate::ir::AttrValue;
+use crate::{ir::AttrValue, runtime::CompiledKernel};
 pub use buffer::*;
 pub use expr::*;
 use std::collections::{HashMap, HashSet};
 pub use stmt::*;
 pub use var::*;
+use super as tirx;
 
 /// A TIR-level function.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,5 +83,12 @@ impl Param {
 
     pub fn is_output(&self) -> bool {
         self.kind.is_output()
+    }
+}
+
+impl Function {
+    pub fn compile<B: CompiledKernel>(&self, options: &B::Options) -> tirx::Result<B> {
+        let exe = B::compile(self, options).map_err(|e| tirx::Error::Compile(e.to_string()))?;
+        Ok(exe)
     }
 }

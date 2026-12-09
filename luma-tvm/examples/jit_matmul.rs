@@ -2,8 +2,7 @@ use std::time::Instant;
 
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
-use luma_tvm::ir::te;
-use luma_tvm::ir::tir::{DType, Schedule};
+use luma_tvm::ir::{te, tirx, DType};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::{CCompileOptions, CCompiledKernel};
 
@@ -16,7 +15,7 @@ fn main() {
     let c = te::compute(vec![n, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
 
     let func = te::lower(&c).unwrap();
-    let mut schedule = Schedule::new(func).unwrap();
+    let mut schedule = tirx::Schedule::new(func).unwrap();
     let block = schedule.get_block("C").unwrap();
     let loops = schedule.get_loops(&block).unwrap();
     let (io, ii) = schedule.split(&loops[0], 32).unwrap();

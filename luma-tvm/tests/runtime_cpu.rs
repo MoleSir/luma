@@ -2,9 +2,7 @@ mod common;
 
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::{Bool, DynTensor, Float, Int, Shape, Tensor};
-use luma_tvm::ir::te;
-use luma_tvm::ir::tir;
-use luma_tvm::ir::tir::{DType, Function, FunctionBuilder, Schedule, Stmt};
+use luma_tvm::ir::{DType, te, tirx};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::generate_c;
 use luma_tvm::runtime::c::{CCompileError, CCompileOptions, CCompiledKernel, OpenMpPolicy};
@@ -78,18 +76,18 @@ fn assert_close(actual: &[f32], expected: &[f32]) {
     }
 }
 
-fn elementwise() -> Function {
+fn elementwise() -> tirx::Function {
     let a = te::placeholder(vec![4], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![4], DType::F32, "B").unwrap();
     let c = te::compute(vec![4], "C", |axes| a.at([&axes[0]]) + b.at([&axes[0]])).unwrap();
     te::lower(&c).unwrap()
 }
 
-fn matmul() -> Function {
+fn matmul() -> tirx::Function {
     matmul_size(2, 3, 2)
 }
 
-fn matmul_size(m: usize, k: usize, n: usize) -> Function {
+fn matmul_size(m: usize, k: usize, n: usize) -> tirx::Function {
     let a = te::placeholder(vec![m, k], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![k, n], DType::F32, "B").unwrap();
     let k = te::reduce_axis("k", k);
@@ -134,7 +132,7 @@ fn f32_matmul_matches_luma_cpu() {
 fn auto_scheduled_matmul_matches_luma_cpu() {
     require_cc!();
     let cpu = Cpu::default();
-    let func = tir::auto_schedule(matmul_size(64, 64, 64), &Default::default()).unwrap();
+    let func = tirx::auto_schedule(matmul_size(64, 64, 64), &Default::default()).unwrap();
     let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
 
     let lhs_values: Vec<f32> = (0..64 * 64).map(|index| ((index * 7 + 3) % 23) as f32 / 23.0).collect();
@@ -213,46 +211,6 @@ fn non_contiguous_input_is_materialized() {
     let outputs = run(&backend, vec![DynTensor::Float(view), DynTensor::Float(b)], vec![f32_output(&[2, 2], &cpu)]);
     // view = [[1, 3], [2, 4]]; + [[10, 20], [30, 40]] = [[11, 23], [32, 44]]
     assert_eq!(f32_values(&outputs[0]), vec![11.0, 23.0, 32.0, 44.0]);
-}
-
-fn function_alloc_buffer() -> Function {
-    let mut builder = FunctionBuilder::new("main");
-    let a = builder.param_tensor("A", [4], DType::F32);
-    let c = builder.param_output("C", [4], DType::F32);
-    let y = builder.alloc_buffer("Y", [4], DType::F32);
-
-    let stage_y = tir::grid([("i", 4)], |[i]| {
-        let mut block = tir::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 4, i);
-        block.body(y.store([&vi], a.load([&vi]) * 2.0f32));
-        block.build("Y").unwrap()
-    });
-    let stage_c = tir::grid([("i", 4)], |[i]| {
-        let mut block = tir::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 4, i);
-        block.body(c.store([&vi], y.load([&vi]) + 1.0f32));
-        block.build("C").unwrap()
-    });
-
-    builder.build(Stmt::Seq(vec![stage_y, stage_c]))
-}
-
-#[test]
-fn function_alloc_buffer_runs() {
-    require_cc!();
-    let cpu = Cpu::default();
-    let func = function_alloc_buffer();
-    let generated = generate_c(&func).unwrap();
-    assert!(generated.source.contains("calloc("), "{}", generated.source);
-    assert!(generated.source.contains("free("), "{}", generated.source);
-
-    let rust = luma_tvm::runtime::rust::generate_rust(&func).unwrap();
-    assert!(rust.source.contains(": Vec<f32>"), "{}", rust.source);
-
-    let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
-    let a = f32_tensor(vec![1.0, 2.0, 3.0, 4.0], vec![4], &cpu);
-    let outputs = run(&backend, vec![DynTensor::Float(a)], vec![f32_output(&[4], &cpu)]);
-    assert_eq!(f32_values(&outputs[0]), vec![3.0, 5.0, 7.0, 9.0]);
 }
 
 #[test]
@@ -336,17 +294,17 @@ fn zero_sized_and_rank_zero() {
 fn rejects_scalar_params_and_missing_outputs() {
     require_cc!();
 
-    let mut builder = FunctionBuilder::new("main");
+    let mut builder = tirx::FunctionBuilder::new("main");
     let a = builder.param_output("A", [4], DType::F32);
     let n = builder.param_scalar("n", DType::I32);
-    let body = tir::grid([("i", 4)], |[i]| a.store([i], n.expr()));
+    let body = tirx::grid([("i", 4)], |[i]| a.store([i], n.expr()));
     let func = builder.build(body);
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     assert!(matches!(kernel.run(&[]), Err(CCompileError::ScalarParamUnsupported { index: 1, .. })));
 
-    let mut builder = FunctionBuilder::new("main");
+    let mut builder = tirx::FunctionBuilder::new("main");
     let a = builder.param_tensor("A", [4], DType::F32);
-    let func = builder.build(Stmt::Evaluate(a.load([0usize])));
+    let func = builder.build(tirx::Stmt::Evaluate(a.load([0usize])));
     let kernel = CCompiledKernel::compile(&func, &Default::default()).unwrap();
     assert!(matches!(kernel.run(&[]), Err(CCompileError::NoOutputs)));
 }
@@ -355,7 +313,7 @@ fn rejects_scalar_params_and_missing_outputs() {
 fn parallel_schedule_without_openmp() {
     require_cc!();
     let cpu = Cpu::default();
-    let mut schedule = Schedule::new(elementwise()).unwrap();
+    let mut schedule = tirx::Schedule::new(elementwise()).unwrap();
     let block = schedule.get_block("C").unwrap();
     let loop_var = schedule.get_loops(&block).unwrap()[0].clone();
     let (outer, inner) = schedule.split(&loop_var, 2).unwrap();

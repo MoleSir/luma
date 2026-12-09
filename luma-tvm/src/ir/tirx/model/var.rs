@@ -1,9 +1,7 @@
 use super::Expr;
 use crate::ir::{DType, VarType};
 use std::{
-    hash::{Hash, Hasher},
-    ops::Deref,
-    sync::Arc,
+    fmt::Display, hash::{Hash, Hasher}, ops::Deref, sync::Arc,
 };
 
 #[derive(Clone, Debug)]
@@ -90,5 +88,11 @@ impl Deref for Var {
     type Target = VarImpl;
     fn deref(&self) -> &Self::Target {
         &self.0
+    }
+}
+
+impl Display for Var {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name)
     }
 }
