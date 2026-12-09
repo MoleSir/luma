@@ -3,18 +3,18 @@ use crate::{
     Graph, ValueId,
     backend::tvm::{TvmCompileError, TvmCompileResult},
 };
-use luma_tensor::{BinaryOp as LumaBinaryOp, DType};
-use luma_tvm::ir::{FloatDType, IntDType, TensorType, relax, te, tir};
+use luma_tensor::{BinaryOp, DType};
+use luma_tvm::ir::{self, FloatDType, IntDType, TensorType, relax, te};
 use std::collections::HashMap;
 
-pub fn to_binary_op(op: LumaBinaryOp) -> tir::BinaryOp {
+pub fn to_binary_op(op: BinaryOp) -> ir::BinaryOp {
     match op {
-        LumaBinaryOp::Add => tir::BinaryOp::Add,
-        LumaBinaryOp::Mul => tir::BinaryOp::Mul,
-        LumaBinaryOp::Sub => tir::BinaryOp::Sub,
-        LumaBinaryOp::Div => tir::BinaryOp::Div,
-        LumaBinaryOp::Maximum => tir::BinaryOp::Max,
-        LumaBinaryOp::Minimum => tir::BinaryOp::Min,
+        BinaryOp::Add => ir::BinaryOp::Add,
+        BinaryOp::Mul => ir::BinaryOp::Mul,
+        BinaryOp::Sub => ir::BinaryOp::Sub,
+        BinaryOp::Div => ir::BinaryOp::Div,
+        BinaryOp::Maximum => ir::BinaryOp::Max,
+        BinaryOp::Minimum => ir::BinaryOp::Min,
     }
 }
 

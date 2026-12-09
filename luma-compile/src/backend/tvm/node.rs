@@ -1,9 +1,9 @@
 use super::{TvmCompileError, TvmCompileResult, utils};
 use crate::{Graph, Node, NodeOp};
 use luma_tensor::ReduceOp;
-use luma_tvm::ir::{te, tir};
+use luma_tvm::ir::{te, tirx};
 
-pub fn lower_node(graph: &Graph, index: usize, name: &str, node: &Node) -> TvmCompileResult<tir::Function> {
+pub fn lower_node(graph: &Graph, index: usize, name: &str, node: &Node) -> TvmCompileResult<tirx::Function> {
     let out_id = *node.outputs.first().ok_or(TvmCompileError::NoOutputs)?;
     let out_value = graph.value(out_id);
 

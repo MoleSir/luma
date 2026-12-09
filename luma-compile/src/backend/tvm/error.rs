@@ -1,6 +1,6 @@
 use crate::{ValueId, frontend::verify::VerifyError};
 use luma_tensor::DType;
-use luma_tvm::ir::{relax, tir};
+use luma_tvm::ir::{relax, tirx};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TvmCompileError {
@@ -32,7 +32,7 @@ pub enum TvmCompileError {
     Te(#[from] luma_tvm::ir::te::Error),
 
     #[error(transparent)]
-    Tir(#[from] tir::Error),
+    Tir(#[from] tirx::Error),
 
     #[error(transparent)]
     Tensor(#[from] luma_tensor::Error),
