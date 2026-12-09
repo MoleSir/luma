@@ -1,10 +1,7 @@
 use std::collections::HashMap;
-
-use luma_tensor::Shape;
-
 use super::validate::call_tir_value_type;
-use super::{Binding, Error, Expr, Function, Result, Value, ValueId, ValueType};
-use crate::ir::{AttrValue, DType, TensorType, VarType};
+use super::{Binding, Error, Expr, Function, Result, Value, ValueType};
+use crate::ir::{AttrValue, DType, TensorType, VarType, Shape};
 
 /// Builder for a Relax [`Function`].
 ///
@@ -27,7 +24,7 @@ pub struct FunctionBuilder {
     ret: Option<Expr>,
     ret_ty: ValueType,
     attrs: HashMap<String, AttrValue>,
-    defined: HashMap<ValueId, ValueType>,
+    defined: HashMap<Value, ValueType>,
 }
 
 impl FunctionBuilder {
@@ -50,7 +47,7 @@ impl FunctionBuilder {
     pub fn param_typed(&mut self, name: impl Into<String>, ty: impl Into<ValueType>) -> Value {
         let value = Value::new(name, ty.into());
         self.params.push(value.clone());
-        self.defined.insert(value.id, value.ty.clone());
+        self.defined.insert(value.clone(), value.ty.clone());
         value
     }
 
@@ -147,7 +144,7 @@ impl FunctionBuilder {
     }
 
     fn push_binding(&mut self, dst: Value, expr: Expr) -> Value {
-        self.defined.insert(dst.id, dst.ty.clone());
+        self.defined.insert(dst.clone(), dst.ty.clone());
         self.bindings.push(Binding { dst: dst.clone(), expr });
         dst
     }

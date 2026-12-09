@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
-
-use super::{Error, Expr, Function, Result, ValueId, ValueType};
+use super::{Error, Expr, Function, Result, ValueType, Value};
 use crate::ir::TensorType;
 
 /// Validate a Relax function: SSA definitions, references, and local types.
@@ -12,8 +11,8 @@ pub fn validate_function(func: &Function) -> Result<()> {
         if !names.insert(param.name.clone()) {
             return Err(Error::DuplicateName(param.name.clone()));
         }
-        if defined.insert(param.id, param.ty.clone()).is_some() {
-            return Err(Error::DuplicateValue(param.id));
+        if defined.insert(param.clone(), param.ty.clone()).is_some() {
+            return Err(Error::DuplicateValue(param.clone()));
         }
     }
 
@@ -21,8 +20,8 @@ pub fn validate_function(func: &Function) -> Result<()> {
         if !names.insert(binding.dst.name.clone()) {
             return Err(Error::DuplicateName(binding.dst.name.clone()));
         }
-        if defined.contains_key(&binding.dst.id) {
-            return Err(Error::DuplicateValue(binding.dst.id));
+        if defined.contains_key(&binding.dst) {
+            return Err(Error::DuplicateValue(binding.dst.clone()));
         }
 
         if let Some(inferred) = check_expr_type(&binding.expr, &defined)?
@@ -31,7 +30,7 @@ pub fn validate_function(func: &Function) -> Result<()> {
             return Err(Error::BindingTypeMismatch { name: binding.dst.name.clone(), declared: binding.dst.ty.clone(), inferred });
         }
 
-        defined.insert(binding.dst.id, binding.dst.ty.clone());
+        defined.insert(binding.dst.clone(), binding.dst.ty.clone());
     }
 
     let inferred = check_expr_type(&func.ret, &defined)?.ok_or(Error::CannotInferType)?;
@@ -56,10 +55,10 @@ pub(crate) fn call_tir_value_type(out: &[TensorType]) -> ValueType {
     }
 }
 
-fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result<Option<ValueType>> {
+fn check_expr_type(expr: &Expr, defined: &HashMap<Value, ValueType>) -> Result<Option<ValueType>> {
     match expr {
-        Expr::Value(id) => {
-            let ty = defined.get(id).cloned().ok_or(Error::UnknownValue(*id))?;
+        Expr::Value(val) => {
+            let ty = defined.get(val).cloned().ok_or(Error::UnknownValue(val.clone()))?;
             Ok(Some(ty))
         }
         Expr::CallTir { args, out, .. } => {
@@ -102,7 +101,7 @@ fn check_expr_type(expr: &Expr, defined: &HashMap<ValueId, ValueType>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::relax::{Binding, Value, ValueId};
+    use crate::ir::relax::{Binding, Value};
     use crate::ir::{DType, TensorType, VarType};
 
     fn tensor() -> ValueType {
@@ -118,11 +117,11 @@ mod tests {
             dst: z.clone(),
             expr: Expr::CallTir {
                 callee: "callee".to_string(),
-                args: vec![Expr::Value(x.id), Expr::Value(y.id)],
+                args: vec![Expr::Value(x), Expr::Value(y)],
                 out: vec![TensorType::new([4], DType::F32)],
             },
         });
-        func.ret = Expr::Value(z.id);
+        func.ret = Expr::Value(z);
         func
     }
 
@@ -135,7 +134,7 @@ mod tests {
     fn rejects_unknown_value() {
         let x = Value::new("x", tensor());
         let mut func = Function::new("main", vec![x], tensor());
-        func.ret = Expr::Value(ValueId::new());
+        func.ret = Expr::Value(Value::new("ret", ValueType::Scalar(VarType::Index)));
         assert!(matches!(func.validate(), Err(Error::UnknownValue(_))));
     }
 
@@ -151,7 +150,7 @@ mod tests {
     fn rejects_return_type_mismatch() {
         let x = Value::new("x", tensor());
         let mut func = Function::new("main", vec![x.clone()], value_type_i32());
-        func.ret = Expr::Value(x.id);
+        func.ret = Expr::Value(x);
         assert!(matches!(func.validate(), Err(Error::ReturnTypeMismatch { .. })));
     }
 

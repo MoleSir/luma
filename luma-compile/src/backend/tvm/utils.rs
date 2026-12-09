@@ -60,7 +60,7 @@ pub fn build_ret(outputs: &[ValueId], env: &HashMap<ValueId, relax::Value>) -> T
     }
     let values = outputs
         .iter()
-        .map(|id| env.get(id).map(|value| relax::Expr::Value(value.id)).ok_or(TvmCompileError::MissingValue(*id)))
+        .map(|id| env.get(id).map(|value| value.expr()).ok_or(TvmCompileError::MissingValue(*id)))
         .collect::<TvmCompileResult<Vec<_>>>()?;
     Ok(if values.len() == 1 { values.into_iter().next().expect("one output") } else { relax::Expr::Tuple(values) })
 }

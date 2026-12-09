@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{FuncBody, Module, ModuleError, ModuleResult};
 use crate::ir::TensorType;
-use crate::ir::relax::{Expr, Function, ValueId, ValueType};
+use crate::ir::relax::{Expr, Function, Value, ValueType};
 use crate::ir::tir::ParamKind;
 
 impl Module {
@@ -40,7 +40,7 @@ impl Module {
 fn validate_relax_function(module: &Module, func: &Function, callees: &mut Vec<String>) -> ModuleResult<()> {
     let mut env = HashMap::with_capacity(func.params.len() + func.bindings.len());
     for param in &func.params {
-        env.insert(param.id, param.ty.clone());
+        env.insert(param.clone(), param.ty.clone());
     }
 
     for binding in &func.bindings {
@@ -52,7 +52,7 @@ fn validate_relax_function(module: &Module, func: &Function, callees: &mut Vec<S
                 got: inferred,
             });
         }
-        env.insert(binding.dst.id, binding.dst.ty.clone());
+        env.insert(binding.dst.clone(), binding.dst.ty.clone());
     }
 
     let inferred = infer_expr_type(module, &func.ret, &env, callees)?;
@@ -67,9 +67,9 @@ fn validate_relax_function(module: &Module, func: &Function, callees: &mut Vec<S
     Ok(())
 }
 
-fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<ValueId, ValueType>, callees: &mut Vec<String>) -> ModuleResult<ValueType> {
+fn infer_expr_type(module: &Module, expr: &Expr, env: &HashMap<Value, ValueType>, callees: &mut Vec<String>) -> ModuleResult<ValueType> {
     match expr {
-        Expr::Value(id) => env.get(id).cloned().ok_or(ModuleError::UnknownValue(*id)),
+        Expr::Value(val) => env.get(val).cloned().ok_or(ModuleError::UnknownValue(val.clone())),
         Expr::CallTir { callee, args, out } => {
             let target = module.get(callee).ok_or_else(|| ModuleError::UnknownFunction(callee.clone()))?;
             let func = match &target.body {
@@ -320,8 +320,8 @@ mod tests {
         let y = Value::new("y", tensor_ty());
         let mut func = RelaxFunction::new("main", vec![x.clone()], tensor_ty());
         func.bindings
-            .push(Binding { dst: y.clone(), expr: Expr::Call { callee: "main".into(), args: vec![Expr::Value(x.id)] } });
-        func.ret = Expr::Value(y.id);
+            .push(Binding { dst: y.clone(), expr: Expr::Call { callee: "main".into(), args: vec![Expr::Value(x)] } });
+        func.ret = Expr::Value(y);
 
         let module =
             Module { functions: vec![ModuleFunc { name: "main".into(), body: FuncBody::Relax(func) }], entry: Some("main".into()) };

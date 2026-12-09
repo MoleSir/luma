@@ -1,11 +1,7 @@
 pub mod c;
 pub mod rust;
 use crate::{
-    ir::{
-        TensorType, VarType,
-        relax::{self, ValueId},
-        tir,
-    },
+    ir::{TensorType, VarType, relax, tir},
     module::{FuncBody, Module},
     runtime::{BytecodeFunction, FunctionIndex, Instruction, KernelIndex, Register, RuntimeError, RuntimeResult},
 };
@@ -137,7 +133,7 @@ struct FunctionCompiler<'a> {
     func: &'a relax::Function,
     kernel_indices: &'a HashMap<String, KernelIndex>,
     function_indices: &'a HashMap<String, FunctionIndex>,
-    registers: HashMap<ValueId, Register>,
+    registers: HashMap<relax::Value, Register>,
     next_register: usize,
     instructions: Vec<Instruction>,
 }
@@ -154,12 +150,12 @@ impl<'a> FunctionCompiler<'a> {
     fn compile(mut self) -> RuntimeResult<BytecodeFunction> {
         for param in &self.func.params {
             let register = self.alloc_register();
-            self.registers.insert(param.id, register);
+            self.registers.insert(param.clone(), register);
         }
 
         for binding in &self.func.bindings {
             let src = self.lower_expr(&binding.expr)?;
-            self.registers.insert(binding.dst.id, src);
+            self.registers.insert(binding.dst.clone(), src);
         }
 
         let ret = self.lower_expr(&self.func.ret)?;
@@ -181,7 +177,7 @@ impl<'a> FunctionCompiler<'a> {
 
     fn lower_expr(&mut self, expr: &relax::Expr) -> RuntimeResult<Register> {
         match expr {
-            relax::Expr::Value(id) => self.registers.get(id).copied().ok_or(RuntimeError::UnknownValue(*id)),
+            relax::Expr::Value(var) => self.registers.get(var).copied().ok_or(RuntimeError::UnknownValue(var.clone())),
             relax::Expr::CallTir { callee, args, out } => {
                 let kernel = *self.kernel_indices.get(callee).ok_or_else(|| RuntimeError::UnknownFunction(callee.clone()))?;
                 let args = args.iter().map(|arg| self.lower_expr(arg)).collect::<RuntimeResult<Vec<_>>>()?;
@@ -257,7 +253,7 @@ mod tests {
         let ty = tensor_ty();
         let mut builder = relax::FunctionBuilder::new("main", relax::ValueType::Tensor(ty.clone()));
         let x = builder.param_tensor("x", [4], DType::F32);
-        let alias = builder.bind("alias", relax::ValueType::Tensor(ty.clone()), relax::Expr::Value(x.id));
+        let alias = builder.bind("alias", relax::ValueType::Tensor(ty.clone()), relax::Expr::Value(x));
         builder.ret(alias);
         let func = builder.build().unwrap();
 

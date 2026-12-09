@@ -1,11 +1,10 @@
-use crate::id::define_id;
 use crate::ir::{AttrValue, DType, Shape, TensorType, VarType};
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt, hash::{Hash, Hasher}, ops::Deref, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     /// A use of an already-defined SSA value.
-    Value(ValueId),
+    Value(Value),
 
     /// Call a TIR-level function (`tir::Function`) by module name.
     CallTir { callee: String, args: Vec<Expr>, out: Vec<TensorType> },
@@ -20,31 +19,63 @@ pub enum Expr {
     TupleGetItem { tuple: Box<Expr>, index: usize },
 }
 
-define_id!(ValueId);
+#[derive(Clone, Debug)]
+pub struct Value(Arc<ValueImpl>);
 
 /// An SSA value definition inside a Relax function.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Value {
-    pub id: ValueId,
+pub struct ValueImpl {
     pub name: String,
     pub ty: ValueType,
 }
 
 impl Value {
-    pub fn new(name: impl Into<String>, ty: ValueType) -> Self {
-        Self { id: ValueId::new(), name: name.into(), ty }
+    pub fn new(name: impl Into<String>, ty: impl Into<ValueType>) -> Self {
+        Self(Arc::new(ValueImpl { name: name.into(), ty: ty.into() }))
+    }
+
+    pub fn expr(&self) -> Expr {
+        Expr::Value(self.clone())
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let ptr = Arc::as_ptr(&self.0);
+        ptr.hash(state);
+    }
+}
+
+impl Deref for Value {
+    type Target = ValueImpl;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Eq for Value {}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
     }
 }
 
 impl From<Value> for Expr {
     fn from(value: Value) -> Self {
-        Expr::Value(value.id)
+        Expr::Value(value)
     }
 }
 
 impl From<&Value> for Expr {
     fn from(value: &Value) -> Self {
-        Expr::Value(value.id)
+        Expr::Value(value.clone())
     }
 }
 
@@ -61,6 +92,24 @@ pub enum ValueType {
 impl ValueType {
     pub fn tensor(shape: impl Into<Shape>, dtype: DType) -> Self {
         Self::Tensor(TensorType::new(shape, dtype))
+    }
+}
+
+impl Into<ValueType> for VarType {
+    fn into(self) -> ValueType {
+        ValueType::Scalar(self)
+    }
+}
+
+impl Into<ValueType> for DType {
+    fn into(self) -> ValueType {
+        ValueType::Scalar(VarType::Data(self))
+    }
+}
+
+impl Into<ValueType> for TensorType {
+    fn into(self) -> ValueType {
+        ValueType::Tensor(self)
     }
 }
 
@@ -101,12 +150,12 @@ mod tests {
         let mut func = Function::new("main", vec![x.clone()], z.ty.clone());
         func.bindings.push(Binding {
             dst: z.clone(),
-            expr: Expr::CallTir { callee: "callee".to_string(), args: vec![Expr::Value(x.id)], out: vec![out_ty] },
+            expr: Expr::CallTir { callee: "callee".to_string(), args: vec![Expr::Value(x)], out: vec![out_ty] },
         });
-        func.ret = Expr::Value(z.id);
+        func.ret = Expr::Value(z.clone());
 
         assert_eq!(func.params.len(), 1);
         assert_eq!(func.bindings.len(), 1);
-        assert!(matches!(func.ret, Expr::Value(id) if id == z.id));
+        assert!(matches!(func.ret, Expr::Value(id) if id == z));
     }
 }

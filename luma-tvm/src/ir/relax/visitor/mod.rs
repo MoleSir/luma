@@ -64,8 +64,11 @@ pub trait ExprMutator: Sized {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::ir::relax::ValueId;
+    use luma_tensor::DType;
+
+use crate::ir::relax::Value;
+
+use super::*;
 
     struct CountValues {
         values: usize,
@@ -81,8 +84,8 @@ mod tests {
 
     #[test]
     fn visitor_uses_handle_expr() {
-        let value = ValueId::new();
-        let expr = Expr::Tuple(vec![Expr::Value(value), Expr::Call { callee: "callee".to_string(), args: vec![Expr::Value(value)] }]);
+        let value = Value::new("v", DType::F16);
+        let expr = Expr::Tuple(vec![value.expr(), Expr::Call { callee: "callee".to_string(), args: vec![value.expr()] }]);
         let mut visitor = CountValues { values: 0 };
         expr.visit(&mut visitor);
         assert_eq!(visitor.values, 2);
@@ -106,8 +109,8 @@ mod tests {
 
     #[test]
     fn mutator_returns_a_new_tree() {
-        let value = ValueId::new();
-        let expr = Expr::Tuple(vec![Expr::Value(value), Expr::Value(value)]);
+        let value = Value::new("v", DType::F16);
+        let expr = Expr::Tuple(vec![value.expr(), value.expr()]);
         let mut mutator = ReplaceValues { replaced: 0 };
         let rewritten = expr.rewrite(&mut mutator);
         assert_eq!(mutator.replaced, 2);

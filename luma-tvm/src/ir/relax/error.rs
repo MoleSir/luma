@@ -1,15 +1,15 @@
-use super::{ValueId, ValueType};
+use super::{Value, ValueType};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("duplicate value name `{0}`")]
     DuplicateName(String),
 
-    #[error("duplicate value id `{0}`")]
-    DuplicateValue(ValueId),
+    #[error("duplicate value `{0}`")]
+    DuplicateValue(Value),
 
     #[error("value `{0}` is used before definition")]
-    UnknownValue(ValueId),
+    UnknownValue(Value),
 
     #[error("function has no return value")]
     MissingReturn,

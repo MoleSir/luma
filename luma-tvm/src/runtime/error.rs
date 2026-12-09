@@ -29,7 +29,7 @@ pub enum RuntimeError {
     InputType { index: usize, expected: relax::ValueType, got: String },
 
     #[error("value {0} is not defined")]
-    UnknownValue(relax::ValueId),
+    UnknownValue(relax::Value),
 
     #[error("register {0} is not initialized")]
     UninitializedRegister(usize),

@@ -1,4 +1,4 @@
-use crate::ir::relax::{self, ValueId, ValueType};
+use crate::ir::relax;
 use crate::ir::tir;
 
 #[derive(Debug, thiserror::Error)]
@@ -19,7 +19,7 @@ pub enum ModuleError {
     UnknownFunction(String),
 
     #[error("value {0} is not defined")]
-    UnknownValue(ValueId),
+    UnknownValue(relax::Value),
 
     #[error("function {func} has the wrong kind: expected {expected}")]
     WrongFunctionKind { func: String, expected: &'static str },
@@ -37,10 +37,10 @@ pub enum ModuleError {
     OutputCountMismatch { func: String, expected: usize, got: usize },
 
     #[error("type mismatch in {context}: expected {expected:?}, got {got:?}")]
-    TypeMismatch { context: String, expected: ValueType, got: ValueType },
+    TypeMismatch { context: String, expected: relax::ValueType, got: relax::ValueType },
 
     #[error("value is not a tuple: {0:?}")]
-    NotATuple(ValueType),
+    NotATuple(relax::ValueType),
 
     #[error("tuple index {index} out of range for tuple of length {len}")]
     TupleIndexOutOfRange { index: usize, len: usize },
