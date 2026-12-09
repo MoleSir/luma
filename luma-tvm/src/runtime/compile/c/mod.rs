@@ -1,9 +1,11 @@
 mod codegen;
+mod codegenx;
 mod error;
 use super::CompiledKernel;
 use crate::ir::tir;
 use crate::ir::tir::{DType, ParamKind};
 pub use codegen::{GenerateC, generate_c};
+pub use codegenx::{GenerateCX, generate_cx};
 pub use error::{CCompileError, CCompileResult};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_tensor::DynTensor;

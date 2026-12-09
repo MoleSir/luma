@@ -1,5 +1,5 @@
 pub use luma_tensor::Shape;
-pub use luma_tensor::{CmpOp, DType, FloatDType, FloatUnaryOp, IntDType};
+pub use luma_tensor::{CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, Layout};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VarType {

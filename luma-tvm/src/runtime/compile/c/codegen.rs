@@ -17,7 +17,7 @@ pub struct GenerateC {
 }
 
 pub fn generate_c(func: &Function) -> CCompileResult<GenerateC> {
-    check_declared_buffers(func)?;
+    check_declared_buffers(func)?; // 复用？
     let mut printer = Printer::new(func);
     printer.begin()?;
     printer.stmt(&func.body)?;
@@ -109,12 +109,15 @@ impl<'a> Printer<'a> {
         self.out.push_str(&format!("void {}(void** args) {{\n", function_name));
         self.indent += 1;
 
+        // 内部申请的 buffer + 输入参数 buffer
         let mut buffers: Vec<(BufferId, Buffer)> = self.func.buffers.iter().map(|(id, buffer)| (*id, buffer.clone())).collect();
         for param in &self.func.params {
             if let ParamKind::Input(buffer) | ParamKind::Output(buffer) = &param.kind {
                 buffers.push((buffer.id, buffer.clone()));
             }
         }
+
+        // 记录到 Printer 的 buffers，记录这个函数用的所有 buffer（输入，内部构造）的信息
         for (id, buffer) in buffers {
             if let Entry::Vacant(entry) = self.buffers.entry(id) {
                 entry.insert(BufferInfo::new(&buffer)?);
@@ -126,14 +129,18 @@ impl<'a> Printer<'a> {
             self.line("(void)args;");
         }
 
+        // 处理参数，从可变参数列表中声明参数
         let mut param_buffers = HashSet::new();
         for (index, param) in params.iter().enumerate() {
             match &param.kind {
                 ParamKind::Input(buffer) | ParamKind::Output(buffer) => {
                     param_buffers.insert(buffer.id);
+                    // 获取输入 buffer 的信息，从 dtype 推理得到 c 语言中的类型字符串。
                     let info = self.buffers.get(&buffer.id).cloned().ok_or(CCompileError::UnknownBuffer(buffer.id))?;
                     let ctype = c_buffer_type(info.dtype)?;
+                    // 根据是否为输入，增加 const 标记
                     let qualifier = if param.is_input() { "const " } else { "" };
+                    // 从 args 的某个位置获取参数指针
                     self.line(&format!("{}{}* restrict {} = ({}{}*)args[{}];", qualifier, ctype, info.name, qualifier, ctype, index));
                 }
                 ParamKind::Scalar(var) => {
@@ -148,26 +155,33 @@ impl<'a> Printer<'a> {
         // Function-level buffers declared with `FunctionBuilder::alloc_buffer`
         // are neither parameters nor block-local allocations. Allocate them
         // for the whole function lifetime.
+        // 收集函数中的申请的 Buffer，这些 Buffer 的内存需要 codegen 自己负责
         let mut block_buffers = HashSet::new();
         collect_alloc_buffers(&self.func.body, &mut block_buffers);
         let mut function_buffers: Vec<(BufferId, Buffer)> = self
             .func
             .buffers
             .iter()
+            // buffers 中不属于 param 的，也不属于 block buffers
             .filter(|(id, _)| !param_buffers.contains(*id) && !block_buffers.contains(*id))
             .map(|(id, buffer)| (*id, buffer.clone()))
             .collect();
+
         function_buffers.sort_by_key(|(id, _)| *id);
+        // 申请 Buffer
         for (id, _) in function_buffers {
             let info = self.buffers.get(&id).cloned().ok_or(CCompileError::UnknownBuffer(id))?;
             let ctype = c_buffer_type(info.dtype)?;
             let len = info.total_len()?.max(1);
             let bytes = len.checked_mul(dtype_size(info.dtype)?).ok_or_else(|| CCompileError::BufferTooLarge(info.name.clone()))?;
+            // 生成 calloc 指令，以及错误检查
             self.line(&format!("{}* {} = ({}*)calloc((size_t){}, 1);", ctype, info.name, ctype, bytes));
             self.line(&format!(
                 "if ({} == NULL) {{ fprintf(stderr, \"luma-tvm: out of memory allocating buffer {}\\n\"); abort(); }}",
                 info.name, info.name
             ));
+
+            // 模拟执行，生成代码后，对应的 buffer 就可以使用了！
             self.active_buffers.push(id);
         }
 
