@@ -1,6 +1,6 @@
 mod model;
 pub use model::*;
-use std::rc::Rc;
+use std::sync::Arc;
 mod error;
 pub use error::*;
 mod lower;
@@ -11,8 +11,8 @@ pub mod ops;
 
 pub fn placeholder(shape: impl Into<Vec<usize>>, dtype: DType, name: impl Into<String>) -> Result<Tensor> {
     let node =
-        TensorNode { id: TensorId::new(), name: name.into(), shape: Shape::new(shape), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
-    Ok(Tensor { node: Rc::new(node) })
+        TensorNode { name: name.into(), shape: Shape::new(shape), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
+    Ok(Tensor(Arc::new(node) ))
 }
 
 pub fn compute<F>(shape: impl Into<Vec<usize>>, name: impl Into<String>, f: F) -> Result<Tensor>
@@ -30,13 +30,12 @@ where
 
     // inputs / reduce_axes / dtype 都从 body 推导，ComputeOp 只保存计算信息
     let node = TensorNode {
-        id: TensorId::new(),
         name: name.into(),
         shape: Shape::new(shape),
         op: TensorOp::Compute(ComputeOp { spatial_axes: iter_vars, body: expr }),
     };
 
-    Ok(Tensor { node: Rc::new(node) })
+    Ok(Tensor(Arc::new(node)))
 }
 
 pub fn reduce_axis(name: impl Into<std::sync::Arc<str>>, len: usize) -> IterVar {
@@ -86,7 +85,7 @@ mod tests {
         assert_eq!(c.name(), "C");
         assert_eq!(c.shape(), &[4, 4]);
         assert_eq!(c.dtype().unwrap(), DType::F32);
-        assert_ne!(a.id(), c.id());
+        assert_ne!(a, c);
     }
 
     #[test]

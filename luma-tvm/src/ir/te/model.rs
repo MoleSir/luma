@@ -1,12 +1,13 @@
+use luma_tensor::Shape;
+
 use super::{Error, Result};
-use crate::id::define_id;
 use crate::ir::tir::{IterVar, Var, VarId};
 use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::{Add, Div, Mul, Neg, Sub};
-use std::rc::Rc;
+use std::ops::{Add, Deref, Div, Mul, Neg, Sub};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReduceKind {
@@ -31,19 +32,12 @@ pub enum Expr {
     Reduce { kind: ReduceKind, value: Box<Expr>, axis: IterVar },
 }
 
-define_id!(TensorId);
-
 #[derive(Clone)]
-pub struct Tensor {
-    /// TE 层次的 Tensor 是一张不可变图的句柄；`Rc` 让 clone 只是一次引用计数，
-    /// 同时打破 `ComputeOp.body -> Expr::Load -> Tensor` 的递归类型。
-    pub(crate) node: Rc<TensorNode>,
-}
+pub struct Tensor(pub(crate) Arc<TensorNode>);
 
-pub(crate) struct TensorNode {
-    pub(crate) id: TensorId,
+pub struct TensorNode {
     pub(crate) name: String,
-    pub(crate) shape: crate::ir::Shape,
+    pub(crate) shape: Shape,
     pub(crate) op: TensorOp,
 }
 
@@ -64,20 +58,16 @@ pub(crate) struct ComputeOp {
 }
 
 impl Tensor {
-    pub fn id(&self) -> TensorId {
-        self.node.id
-    }
-
     pub fn name(&self) -> &str {
-        &self.node.name
+        &self.name
     }
 
     pub fn shape(&self) -> &[usize] {
-        self.node.shape.dims()
+        self.shape.dims()
     }
 
     pub fn dtype(&self) -> Result<DType> {
-        match &self.node.op {
+        match &self.op {
             TensorOp::Placeholder(op) => Ok(op.dtype),
             TensorOp::Compute(op) => match op.body.vtype()? {
                 VarType::Data(dtype) => Ok(dtype),
@@ -91,29 +81,37 @@ impl Tensor {
     }
 
     pub(crate) fn op(&self) -> &TensorOp {
-        &self.node.op
+        &self.op
     }
 }
 
 impl fmt::Debug for Tensor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Tensor({}, id={:?})", self.name(), self.id())
+        write!(f, "Tensor({}, ptr={:?})", self.name(), Arc::as_ptr(&self.0))
     }
 }
 
 impl PartialEq for Tensor {
     fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id()
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Hash for Tensor {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let ptr = Arc::as_ptr(&self.0);
+        ptr.hash(state);
+    }
+}
+
+impl Deref for Tensor {
+    type Target = TensorNode;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
 impl Eq for Tensor {}
-
-impl Hash for Tensor {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id().hash(state);
-    }
-}
 
 impl Expr {
     pub fn cast(self, vtype: impl Into<VarType>) -> Expr {
@@ -160,11 +158,11 @@ impl Expr {
         inputs
     }
 
-    fn collect_inputs_into(&self, inputs: &mut Vec<Tensor>, seen: &mut HashSet<TensorId>) {
+    fn collect_inputs_into(&self, inputs: &mut Vec<Tensor>, seen: &mut HashSet<Tensor>) {
         match self {
             Expr::IntImm { .. } | Expr::FloatImm { .. } | Expr::Index(_) | Expr::BoolImm(_) | Expr::Var { .. } => {}
             Expr::Load { tensor, indices } => {
-                if seen.insert(tensor.id()) {
+                if seen.insert(tensor.clone()) {
                     inputs.push(tensor.clone());
                 }
                 for index in indices {

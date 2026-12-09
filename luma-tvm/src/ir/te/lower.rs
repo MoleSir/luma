@@ -1,4 +1,4 @@
-use super::{Error, Expr, ReduceKind, Result, Tensor, TensorId, TensorOp};
+use super::{Error, Expr, ReduceKind, Result, Tensor, TensorOp};
 use crate::ir::tir::{
     BinaryOp, Block, BlockStmt, Buffer, DType, Expr as TirExpr, FloatDType, ForKind, ForStmt, Function, FunctionBuilder, IntDType,
     IterType, IterVar, Stmt, Var,
@@ -31,8 +31,8 @@ struct Lowering<'a> {
     output: &'a Tensor,
     /// 拓扑序：placeholders 在前，computes 在后。
     order: Vec<Tensor>,
-    visited: HashSet<TensorId>,
-    buffers: HashMap<TensorId, Buffer>,
+    visited: HashSet<Tensor>,
+    buffers: HashMap<Tensor, Buffer>,
     /// root block 中声明的 buffer：中间 tensor 以及 Reduce 物化产生的临时 buffer。
     alloc_buffers: Vec<Buffer>,
     /// 已占用的 block/buffer 名称，给临时 buffer 生成不冲突的名字。
@@ -81,7 +81,7 @@ impl<'a> Lowering<'a> {
             // 根据 tensor 的类型获取 buffer 对象
             let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) {
                 func_builder.param_tensor(tensor.name(), tensor.shape().to_vec(), dtype)
-            } else if tensor.id() == self.output.id() {
+            } else if tensor == self.output {
                 func_builder.param_output(tensor.name(), tensor.shape().to_vec(), dtype)
             } else {
                 // 中间 compute 在当前函数中临时申请 buffer。
@@ -89,7 +89,7 @@ impl<'a> Lowering<'a> {
                 self.alloc_buffers.push(buffer.clone());
                 buffer
             };
-            self.buffers.insert(tensor.id(), buffer);
+            self.buffers.insert(tensor.clone(), buffer);
         }
 
         // 遍历所有需要计算得到的 tensor，对齐收集一个 stmt
@@ -117,7 +117,7 @@ impl<'a> Lowering<'a> {
     }
 
     fn collect_order(&mut self, tensor: &Tensor) -> Result<()> {
-        if !self.visited.insert(tensor.id()) {
+        if !self.visited.insert(tensor.clone()) {
             return Ok(());
         }
 
@@ -142,7 +142,7 @@ impl<'a> Lowering<'a> {
         };
 
         // 找到 tensor 对应的 Buffer 队形
-        let output = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
+        let output = self.buffers.get(&tensor).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
 
         // 根据 compute 的计算方法，获取 block 和它前面需要先执行的 stmt
         let (block, prelude) = match &compute.body {
@@ -203,7 +203,7 @@ impl<'a> Lowering<'a> {
             Expr::BoolImm(value) => Ok(LoweredExpr::new(TirExpr::BoolImm(*value))),
             Expr::Var { id, .. } => Ok(LoweredExpr::new(TirExpr::Var(*id))),
             Expr::Load { tensor, indices } => {
-                let buffer = self.buffers.get(&tensor.id()).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
+                let buffer = self.buffers.get(&tensor).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
                 if indices.len() != tensor.shape().len() {
                     return Err(Error::IndexCountMismatch {
                         tensor: tensor.name().to_string(),
