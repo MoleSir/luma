@@ -1,5 +1,5 @@
 use super::{Error, Expr, ReduceKind, Result, Tensor, TensorOp};
-use crate::ir::{BinaryOp, DType, IntDType, FloatDType, tirx};
+use crate::ir::{BinaryOp, DType, FloatDType, IntDType, tirx};
 use std::collections::{HashMap, HashSet};
 
 /// 从单个 output Tensor 出发，lower 出一个 tirx::Function。

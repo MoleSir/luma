@@ -2,13 +2,13 @@ pub mod buffer;
 pub mod expr;
 pub mod stmt;
 pub mod var;
+use super as tirx;
 use crate::{ir::AttrValue, runtime::CompiledKernel};
 pub use buffer::*;
 pub use expr::*;
 use std::collections::{HashMap, HashSet};
 pub use stmt::*;
 pub use var::*;
-use super as tirx;
 
 /// A TIR-level function.
 #[derive(Clone, Debug, PartialEq)]

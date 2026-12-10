@@ -1,6 +1,6 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
-use crate::ir::{tirx, BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp, tirx};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
 

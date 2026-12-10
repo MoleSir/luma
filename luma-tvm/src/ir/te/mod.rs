@@ -4,15 +4,14 @@ use std::sync::Arc;
 mod error;
 pub use error::*;
 mod lower;
-use crate::ir::{Shape, DType};
 use crate::ir::tirx::{IterType, IterVar, Var};
+use crate::ir::{DType, Shape};
 pub use lower::*;
 pub mod ops;
 
 pub fn placeholder(shape: impl Into<Vec<usize>>, dtype: DType, name: impl Into<String>) -> Result<Tensor> {
-    let node =
-        TensorNode { name: name.into(), shape: Shape::new(shape), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
-    Ok(Tensor(Arc::new(node) ))
+    let node = TensorNode { name: name.into(), shape: Shape::new(shape), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
+    Ok(Tensor(Arc::new(node)))
 }
 
 pub fn compute<F>(shape: impl Into<Vec<usize>>, name: impl Into<String>, f: F) -> Result<Tensor>

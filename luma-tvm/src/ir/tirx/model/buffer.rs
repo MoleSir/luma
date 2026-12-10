@@ -176,6 +176,102 @@ impl Buffer {
         self.view_named(name, layout)
     }
 
+    fn layout_view(&self, suffix: &str, layout: Layout) -> Result<Self> {
+        self.view_named(format!("{}_{}", self.name, suffix), layout)
+    }
+
+    /// Swap two axes and return a view over the same storage.
+    pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
+        if dim1 == dim2 {
+            return Ok(self.clone());
+        }
+        let layout = self.layout.transpose(dim1, dim2).map_err(layout_error)?;
+        self.layout_view("transpose", layout)
+    }
+
+    /// Swap the last two axes.
+    pub fn transpose_last(&self) -> Result<Self> {
+        let rank = self.rank();
+        if rank < 2 {
+            return Err(Error::Unsupported(format!("transpose_last requires rank >= 2, buffer `{}` has rank {rank}", self.name)));
+        }
+        self.transpose(rank - 2, rank - 1)
+    }
+
+    /// Permute all axes.
+    pub fn permute(&self, dims: &[usize]) -> Result<Self> {
+        let layout = self.layout.permute(dims).map_err(layout_error)?;
+        self.layout_view("permute", layout)
+    }
+
+    /// Narrow one axis to `[start, start + len)`.
+    pub fn narrow(&self, dim: usize, start: usize, len: usize) -> Result<Self> {
+        let layout = self.layout.narrow(dim, start, len).map_err(layout_error)?;
+        self.layout_view("narrow", layout)
+    }
+
+    /// Slice one axis with an explicit step.
+    pub fn slice(&self, dim: usize, start: usize, end: usize, step: usize) -> Result<Self> {
+        let layout = self.layout.slice(dim, start, end, step).map_err(layout_error)?;
+        self.layout_view("slice", layout)
+    }
+
+    /// Broadcast to `shape`, right-aligning dimensions.
+    ///
+    /// The result contains zero strides and should be treated as read-only.
+    pub fn broadcast_as(&self, shape: impl Into<Shape>) -> Result<Self> {
+        let layout = self.layout.broadcast_as(shape).map_err(layout_error)?;
+        self.layout_view("broadcast", layout)
+    }
+
+    /// Remove a size-one axis.
+    pub fn squeeze(&self, dim: usize) -> Result<Self> {
+        let dims = self.layout.dims();
+        if dim >= dims.len() || dims[dim] != 1 {
+            return Err(Error::Unsupported(format!("cannot squeeze dim {dim} of buffer `{}` with shape {:?}", self.name, dims)));
+        }
+        let mut new_dims = dims.to_vec();
+        let mut strides = self.layout.stride().to_vec();
+        new_dims.remove(dim);
+        strides.remove(dim);
+        let layout = Layout::new(new_dims, strides, self.layout.start_offset());
+        self.layout_view("squeeze", layout)
+    }
+
+    /// Insert a size-one axis.
+    pub fn unsqueeze(&self, dim: usize) -> Result<Self> {
+        let dims = self.layout.dims();
+        if dim > dims.len() {
+            return Err(Error::Unsupported(format!("cannot unsqueeze dim {dim} of buffer `{}` with rank {}", self.name, dims.len())));
+        }
+        let mut new_dims = dims.to_vec();
+        let mut strides = self.layout.stride().to_vec();
+        new_dims.insert(dim, 1);
+        let stride = if dim < strides.len() { strides[dim] } else { 1 };
+        strides.insert(dim, stride);
+        let layout = Layout::new(new_dims, strides, self.layout.start_offset());
+        self.layout_view("unsqueeze", layout)
+    }
+
+    /// Flatten dimensions `start..=end` into one axis.
+    pub fn flatten(&self, start: usize, end: usize) -> Result<Self> {
+        let dims = self.layout.dims();
+        if start > end || end >= dims.len() {
+            return Err(Error::Unsupported(format!("cannot flatten dims {start}..={end} of buffer `{}` with shape {:?}", self.name, dims)));
+        }
+        let merged = dims[start..=end]
+            .iter()
+            .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+            .ok_or_else(|| Error::Unsupported(format!("flatten shape overflow for buffer `{}`", self.name)))?;
+        let mut new_dims = dims.to_vec();
+        new_dims.splice(start..=end, [merged]);
+        self.reshape(Shape::from(new_dims))
+    }
+
+    pub fn flatten_all(&self) -> Result<Self> {
+        self.reshape(Shape::from(self.element_count()))
+    }
+
     pub fn load(&self, indices: impl IntoIterator<Item = impl Into<Expr>>) -> Expr {
         Expr::BufferLoad { buffer: self.clone(), indices: indices.into_iter().map(Into::into).collect() }
     }
@@ -230,6 +326,10 @@ impl Buffer {
     fn from_layout_with_data(name: impl Into<String>, layout: Layout, dtype: DType, kind: BufferKind, data_ptr: BufferDataPtr) -> Self {
         Self(Arc::new(BufferImpl { name: name.into(), layout, dtype, kind, data_ptr }))
     }
+}
+
+fn layout_error(err: luma_tensor::Error) -> Error {
+    Error::Unsupported(err.to_string())
 }
 
 impl BufferKind {
@@ -359,5 +459,93 @@ mod data_ptr_tests {
 
         let offset = Buffer::new_strided("O", [2, 3], DType::F32, BufferKind::Local, vec![4, 1], 5).unwrap();
         assert_eq!(offset.storage_len().unwrap(), 12);
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    fn buffer() -> Buffer {
+        Buffer::new_local("A", [2, 3], DType::F32)
+    }
+
+    #[test]
+    fn transpose_is_a_view() {
+        let base = buffer();
+        let view = base.transpose(0, 1).unwrap();
+
+        assert_eq!(base.data_ptr(), view.data_ptr());
+        assert_eq!(view.shape().dims(), &[3, 2]);
+        assert_eq!(view.strides(), &[1, 3]);
+        assert_ne!(base, view);
+    }
+
+    #[test]
+    fn transpose_last_swaps_last_two_axes() {
+        let base = Buffer::new_local("A", [2, 3, 4], DType::F32);
+        let view = base.transpose_last().unwrap();
+        assert_eq!(view.shape().dims(), &[2, 4, 3]);
+        assert_eq!(view.strides(), &[12, 1, 4]);
+    }
+
+    #[test]
+    fn permute_is_a_view() {
+        let base = Buffer::new_local("A", [2, 3, 4], DType::F32);
+        let view = base.permute(&[2, 0, 1]).unwrap();
+        assert_eq!(view.shape().dims(), &[4, 2, 3]);
+        assert_eq!(view.strides(), &[1, 12, 4]);
+        assert_eq!(base.data_ptr(), view.data_ptr());
+    }
+
+    #[test]
+    fn narrow_sets_offset_and_slice_sets_stride() {
+        let base = buffer();
+        let narrowed = base.narrow(1, 1, 2).unwrap();
+        assert_eq!(narrowed.shape().dims(), &[2, 2]);
+        assert_eq!(narrowed.offset(), 1);
+        assert_eq!(narrowed.strides(), &[3, 1]);
+
+        let sliced = base.slice(1, 0, 3, 2).unwrap();
+        assert_eq!(sliced.shape().dims(), &[2, 2]);
+        assert_eq!(sliced.strides(), &[3, 2]);
+    }
+
+    #[test]
+    fn broadcast_uses_zero_stride() {
+        let base = Buffer::new_local("A", [3], DType::F32);
+        let view = base.broadcast_as([2, 3]).unwrap();
+        assert_eq!(view.shape().dims(), &[2, 3]);
+        assert_eq!(view.strides(), &[0, 1]);
+        assert_eq!(base.data_ptr(), view.data_ptr());
+    }
+
+    #[test]
+    fn squeeze_and_unsqueeze() {
+        let base = Buffer::new_local("A", [2, 3], DType::F32);
+        let unsqueezed = base.unsqueeze(1).unwrap();
+        assert_eq!(unsqueezed.shape().dims(), &[2, 1, 3]);
+        assert_eq!(unsqueezed.strides(), &[3, 1, 1]);
+
+        let squeezed = unsqueezed.squeeze(1).unwrap();
+        assert_eq!(squeezed.shape().dims(), &[2, 3]);
+        assert_eq!(squeezed.strides(), &[3, 1]);
+        assert!(base.squeeze(0).is_err());
+    }
+
+    #[test]
+    fn flatten_contiguous_buffer() {
+        let base = buffer();
+        let flat = base.flatten(0, 1).unwrap();
+        assert_eq!(flat.shape().dims(), &[6]);
+        assert_eq!(flat.strides(), &[1]);
+        assert_eq!(base.data_ptr(), flat.data_ptr());
+    }
+
+    #[test]
+    fn flatten_rejects_non_contiguous_buffer() {
+        let base = buffer();
+        let transposed = base.transpose(0, 1).unwrap();
+        assert!(transposed.flatten(0, 1).is_err());
     }
 }

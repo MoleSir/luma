@@ -1,5 +1,11 @@
 use crate::ir::{AttrValue, DType, Shape, TensorType, VarType};
-use std::{collections::HashMap, fmt, hash::{Hash, Hasher}, ops::Deref, sync::Arc};
+use std::{
+    collections::HashMap,
+    fmt,
+    hash::{Hash, Hasher},
+    ops::Deref,
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {

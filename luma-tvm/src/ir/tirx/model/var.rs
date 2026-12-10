@@ -1,7 +1,10 @@
 use super::Expr;
 use crate::ir::{DType, VarType};
 use std::{
-    fmt::Display, hash::{Hash, Hasher}, ops::Deref, sync::Arc,
+    fmt::Display,
+    hash::{Hash, Hasher},
+    ops::Deref,
+    sync::Arc,
 };
 
 #[derive(Clone, Debug)]

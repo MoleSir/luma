@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet};
-use super::{Error, Expr, Function, Result, ValueType, Value};
+use super::{Error, Expr, Function, Result, Value, ValueType};
 use crate::ir::TensorType;
+use std::collections::{HashMap, HashSet};
 
 /// Validate a Relax function: SSA definitions, references, and local types.
 pub fn validate_function(func: &Function) -> Result<()> {

@@ -212,8 +212,8 @@ fn check_cycles(edges: &HashMap<String, Vec<String>>) -> ModuleResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{TensorType, tirx, DType};
     use crate::ir::relax::{Binding, Function as RelaxFunction, FunctionBuilder as RelaxFunctionBuilder, Value};
+    use crate::ir::{DType, TensorType, tirx};
     use crate::module::ModuleFunc;
 
     fn tensor_ty() -> ValueType {
@@ -318,8 +318,7 @@ mod tests {
         let x = Value::new("x", tensor_ty());
         let y = Value::new("y", tensor_ty());
         let mut func = RelaxFunction::new("main", vec![x.clone()], tensor_ty());
-        func.bindings
-            .push(Binding { dst: y.clone(), expr: Expr::Call { callee: "main".into(), args: vec![Expr::Value(x)] } });
+        func.bindings.push(Binding { dst: y.clone(), expr: Expr::Call { callee: "main".into(), args: vec![Expr::Value(x)] } });
         func.ret = Expr::Value(y);
 
         let module =

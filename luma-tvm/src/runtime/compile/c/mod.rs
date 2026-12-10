@@ -1,7 +1,7 @@
 mod codegen;
 mod error;
-use crate::ir::{tirx, DType};
 use super::CompiledKernel;
+use crate::ir::{DType, tirx};
 pub use codegen::{GenerateC, generate_c};
 pub use error::{CCompileError, CCompileResult};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};

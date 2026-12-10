@@ -66,9 +66,9 @@ pub trait ExprMutator: Sized {
 mod tests {
     use luma_tensor::DType;
 
-use crate::ir::relax::Value;
+    use crate::ir::relax::Value;
 
-use super::*;
+    use super::*;
 
     struct CountValues {
         values: usize,

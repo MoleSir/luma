@@ -1,4 +1,4 @@
-use luma_tvm::ir::{tirx, DType};
+use luma_tvm::ir::{DType, tirx};
 
 fn main() {
     let mut func_builder = tirx::FunctionBuilder::new("main");

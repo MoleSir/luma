@@ -1,6 +1,6 @@
-use luma_tensor::Shape;
 use super::{Error, Result};
-use crate::ir::{tirx, BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType, tirx};
+use luma_tensor::Shape;
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};

@@ -1,5 +1,5 @@
-use crate::ir::tirx;
 use crate::ir::DType;
+use crate::ir::tirx;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CCompileError {

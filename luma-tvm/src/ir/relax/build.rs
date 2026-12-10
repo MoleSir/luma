@@ -1,7 +1,7 @@
-use std::collections::HashMap;
 use super::validate::call_tir_value_type;
 use super::{Binding, Error, Expr, Function, Result, Value, ValueType};
-use crate::ir::{AttrValue, DType, TensorType, VarType, Shape};
+use crate::ir::{AttrValue, DType, Shape, TensorType, VarType};
+use std::collections::HashMap;
 
 /// Builder for a Relax [`Function`].
 ///

@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use luma_cpu::{Cpu, CpuFloatStorage};
 use luma_tensor::{DynTensor, Float, Shape, Tensor};
-use luma_tvm::ir::{te, tirx, DType};
+use luma_tvm::ir::{DType, te, tirx};
 use luma_tvm::runtime::CompiledKernel;
 use luma_tvm::runtime::c::{CCompileOptions, CCompiledKernel};
 
