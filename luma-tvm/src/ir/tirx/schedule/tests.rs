@@ -45,7 +45,7 @@ fn split_gemm_i() {
     let c = schedule.get_block("C").unwrap();
     let i = schedule.get_loops(&c).unwrap()[0].clone();
 
-    let (io, ii) = schedule.split(&i, 32).unwrap();
+    let [io, ii] = schedule.split(&i, 32).unwrap();
     assert_eq!(schedule.get_loop_extent(&io).unwrap(), 4);
     assert_eq!(schedule.get_loop_extent(&ii).unwrap(), 32);
     assert!(schedule.get_loop_kind(&i).is_err());
@@ -201,9 +201,9 @@ fn cache_read_region_inference_uses_target_loop() {
     let loops = schedule.get_loops(&c).unwrap();
     let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
 
-    let (i0, i1) = schedule.split(&i, 16).unwrap();
-    let (j0, j1) = schedule.split(&j, 16).unwrap();
-    let (k0, k1) = schedule.split(&k, 16).unwrap();
+    let [i0, i1] = schedule.split(&i, 16).unwrap();
+    let [j0, j1] = schedule.split(&j, 16).unwrap();
+    let [k0, k1] = schedule.split(&k, 16).unwrap();
     schedule.reorder(&c, &[i0.clone(), j0.clone(), i1.clone(), j1.clone(), k0.clone(), k1.clone()]).unwrap();
     schedule.bind(&i1, ForBind::ThreadIdxY).unwrap();
     schedule.bind(&j1, ForBind::ThreadIdxX).unwrap();
@@ -254,7 +254,7 @@ fn split_nondivisible_uses_predicate() {
     let c = schedule.get_block("C").unwrap();
     let i = schedule.get_loops(&c).unwrap()[0].clone();
 
-    let (io, ii) = schedule.split(&i, 48).unwrap();
+    let [io, ii] = schedule.split(&i, 48).unwrap();
     assert_eq!(schedule.get_loop_extent(&io).unwrap(), 3);
     assert_eq!(schedule.get_loop_extent(&ii).unwrap(), 48);
 
@@ -272,8 +272,8 @@ fn combined_split_reorder_parallel_vectorize() {
     let loops = schedule.get_loops(&c).unwrap();
     let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
 
-    let (io, ii) = schedule.split(&i, 32).unwrap();
-    let (jo, ji) = schedule.split(&j, 32).unwrap();
+    let [io, ii] = schedule.split(&i, 32).unwrap();
+    let [jo, ji] = schedule.split(&j, 32).unwrap();
     schedule.reorder(&c, &[io.clone(), jo.clone(), k.clone(), ii.clone(), ji.clone()]).unwrap();
     schedule.parallel(&io).unwrap();
     schedule.vectorize(&ji).unwrap();
@@ -301,7 +301,7 @@ fn compute_at_after_split_is_noop() {
     let loops = schedule.get_loops(&c).unwrap();
     let (i, j, k) = (loops[0].clone(), loops[1].clone(), loops[2].clone());
 
-    let (io, ii) = schedule.split(&i, 32).unwrap();
+    let [io, ii] = schedule.split(&i, 32).unwrap();
     schedule.compute_at(&c, &io).unwrap();
 
     assert!(schedule.get_loop_kind(&io).is_ok());

@@ -18,8 +18,8 @@ fn schedule1() -> anyhow::Result<tirx::Function> {
     let block_c = sch.get_block("C")?;
     let loops = sch.get_loops(&block_c)?;
     let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
-    let (i0, i1) = sch.split(i, 16)?;
-    let (j0, j1) = sch.split(j, 16)?;
+    let [i0, i1] = sch.split(i, ((), 16))?;
+    let [j0, j1] = sch.split(j, ((), 16))?;
 
     sch.reorder(&block_c, &[i0.clone(), j0.clone(), i1.clone(), j1.clone(), k.clone()])?;
     sch.bind(&i0, tirx::ForBind::BlockIdxY)?;
@@ -37,9 +37,9 @@ fn schedule2() -> anyhow::Result<tirx::Function> {
     let block_c = sch.get_block("C")?;
     let loops = sch.get_loops(&block_c)?;
     let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
-    let (i0, i1) = sch.split(i, 16)?;
-    let (j0, j1) = sch.split(j, 16)?;
-    let (k0, k1) = sch.split(k, 16)?;
+    let [i0, i1] = sch.split(i, ((), 16))?;
+    let [j0, j1] = sch.split(j, ((), 16))?;
+    let [k0, k1] = sch.split(k, ((), 16))?;
     sch.reorder(&block_c, &[i0.clone(), j0.clone(), i1.clone(), j1.clone(), k0.clone(), k1.clone()])?;
 
     sch.bind(&i0, tirx::ForBind::BlockIdxY)?;

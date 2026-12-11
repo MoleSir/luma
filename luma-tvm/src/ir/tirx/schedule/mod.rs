@@ -211,8 +211,32 @@ impl Schedule {
     }
 }
 
+pub trait FactorsWithHolder<const N: usize> {
+    fn into_factors(self, len: usize) -> Result<[usize; N]>;
+}
+
 impl Schedule {
-    pub fn split(&mut self, lop_ref: &LoopRef, factor: usize) -> Result<(LoopRef, LoopRef)> {
+    pub fn split<const N: usize, F: FactorsWithHolder<N>>(&mut self, loop_ref: &LoopRef, f: F) -> Result<[LoopRef; N]> {
+        assert!(N > 1, "split_n requires N > 1, got {N}");
+        let len = self.as_for(loop_ref.id)?.len;
+        let factors = f.into_factors(len)?;
+
+        let mut current = loop_ref.clone();
+        let mut loops = Vec::with_capacity(N);
+
+        for &factor in factors[1..].iter().rev() {
+            let (outer, inner) = self.split_impl(&current, factor)?;
+            loops.push(inner);
+            current = outer;
+        }
+
+        loops.push(current);
+        loops.reverse();
+
+        Ok(loops.try_into().unwrap())
+    }
+
+    fn split_impl(&mut self, lop_ref: &LoopRef, factor: usize) -> Result<(LoopRef, LoopRef)> {
         if factor == 0 {
             return Err(Error::InvalidFactor(factor));
         }
@@ -270,7 +294,52 @@ impl Schedule {
         self.debug_verify();
         Ok((LoopRef::new(outer, var0), LoopRef::new(inner, var1)))
     }
+}
 
+// TODO: beeter error
+impl FactorsWithHolder<2> for ((), usize) {
+    fn into_factors(self, len: usize) -> Result<[usize; 2]> {
+        let factor = self.1;
+        if factor == 0 {
+            return Err(Error::InvalidFactor(factor));
+        }
+        Ok([len.div_ceil(factor), factor])
+    }
+}
+
+impl FactorsWithHolder<2> for usize {
+    fn into_factors(self, len: usize) -> Result<[usize; 2]> {
+        let factor = self;
+        if factor == 0 {
+            return Err(Error::InvalidFactor(factor));
+        }
+        Ok([len.div_ceil(factor), factor])
+    }
+}
+
+impl FactorsWithHolder<2> for (usize, ()) {
+    fn into_factors(self, len: usize) -> Result<[usize; 2]> {
+        let outer = self.0;
+        if outer == 0 {
+            return Err(Error::InvalidFactor(outer));
+        }
+        Ok([outer, len.div_ceil(outer)])
+    }
+}
+
+impl FactorsWithHolder<2> for (usize, usize) {
+    fn into_factors(self, _: usize) -> Result<[usize; 2]> {
+        if self.0 == 0 {
+            return Err(Error::InvalidFactor(self.0));
+        }
+        if self.1 == 0 {
+            return Err(Error::InvalidFactor(self.1));
+        }
+        Ok([self.0, self.1])
+    }
+}
+
+impl Schedule {
     pub fn fuse(&mut self, lops: &[LoopRef]) -> Result<LoopRef> {
         if lops.len() < 2 {
             return Err(Error::InvalidFuse("fuse requires at least two loops".to_string()));

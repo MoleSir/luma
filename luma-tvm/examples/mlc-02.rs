@@ -68,7 +68,7 @@ fn tir_schedule(jfactor: usize) -> anyhow::Result<tirx::Function> {
     let mut sch = tirx::Schedule::new(func)?;
     let block_y = sch.get_block("Y")?;
     let [i, j, k] = sch.get_loops_n::<3>(&block_y)?;
-    let (j0, j1) = sch.split(&j, jfactor)?;
+    let [j0, j1] = sch.split(&j, jfactor)?;
     sch.reorder(&block_y, &[i.clone(), j0, k.clone(), j1])?;
     let func = sch.function()?;
     // print!("{}", func);
