@@ -20,6 +20,24 @@ pub enum DynTensor<D: Device> {
     Bool(Tensor<D, Bool>),
 }
 
+impl<D: Device> Tensor<D, Float> {
+    pub fn dynamic(&self) -> DynTensor<D> {
+        DynTensor::Float(self.clone())
+    }
+}
+
+impl<D: Device> Tensor<D, Int> {
+    pub fn dynamic(&self) -> DynTensor<D> {
+        DynTensor::Int(self.clone())
+    }
+}
+
+impl<D: Device> Tensor<D, Bool> {
+    pub fn dynamic(&self) -> DynTensor<D> {
+        DynTensor::Bool(self.clone())
+    }
+}
+
 // ---- accessors ----
 
 impl<D: Device> DynTensor<D> {
