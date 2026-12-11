@@ -1,8 +1,8 @@
 mod compile;
 mod error;
-mod vm;
-mod tensor;
 pub mod target;
+mod tensor;
+mod vm;
 
 use crate::Module;
 pub use compile::*;

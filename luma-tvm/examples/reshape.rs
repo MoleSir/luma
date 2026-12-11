@@ -32,9 +32,7 @@ fn tirx_transpose() -> anyhow::Result<tirx::Function> {
         let vi = block.axis_spatial("vi", 4, i);
         let vj = block.axis_spatial("vj", 4, j);
 
-        block.body(y.store([&vi, &vj], xt.load([&vi, &vj])));
-
-        block.build().unwrap()
+        block.build(y.store([&vi, &vj], xt.load([&vi, &vj])))
     });
 
     Ok(func.build(body))

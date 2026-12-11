@@ -12,9 +12,9 @@ fn main() {
         let vj = block.axis_spatial("vj", 128, j);
         let vk = block.axis_reduce("vk", 128, k);
 
-        block.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
+        block.init(c.store([&vi, &vj], 0.0f32));
 
-        block.build().expect("failed to build the GEMM block")
+        block.build(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])))
     });
 
     let func = func_builder.build(body);

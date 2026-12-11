@@ -1,5 +1,5 @@
 use super::{Error, Result};
-use crate::ir::{Shape, BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType, tirx};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, Shape, UnaryOp, VarType, tirx};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};

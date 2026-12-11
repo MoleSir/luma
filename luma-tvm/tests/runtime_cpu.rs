@@ -154,6 +154,32 @@ fn auto_scheduled_matmul_matches_luma_cpu() {
 }
 
 #[test]
+fn split_reduce_axis_runs_with_init() {
+    require_cc!();
+    let cpu = Cpu::default();
+
+    let mut schedule = tirx::Schedule::new(matmul_size(2, 4, 2)).unwrap();
+    let block = schedule.get_block("C").unwrap();
+    let loops = schedule.get_loops(&block).unwrap();
+    let k = loops[2].clone();
+    let [_, _] = schedule.split(&k, 2).unwrap();
+    let func = schedule.function().unwrap();
+
+    let lhs_values = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let rhs_values = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let lhs = f32_tensor(lhs_values, vec![2, 4], &cpu);
+    let rhs = f32_tensor(rhs_values, vec![4, 2], &cpu);
+    let expected = match &*lhs.matmul(&rhs).unwrap().storage_read().unwrap() {
+        CpuFloatStorage::F32(values, _) => values.clone(),
+        _ => unreachable!(),
+    };
+
+    let backend = CCompiledKernel::compile(&func, &Default::default()).unwrap();
+    let outputs = run(&backend, vec![DynTensor::Float(lhs), DynTensor::Float(rhs)], vec![f32_output(&[2, 2], &cpu)]);
+    assert_close(&f32_values(&outputs[0]), &expected);
+}
+
+#[test]
 fn i32_elementwise() {
     require_cc!();
     let cpu = Cpu::default();

@@ -28,11 +28,7 @@ where
     let expr = f(&vars);
 
     // inputs / reduce_axes / dtype 都从 body 推导，ComputeOp 只保存计算信息
-    let node = TensorNode {
-        name: name.into(),
-        shape,
-        op: TensorOp::Compute(ComputeOp { spatial_axes: iter_vars, body: expr }),
-    };
+    let node = TensorNode { name: name.into(), shape, op: TensorOp::Compute(ComputeOp { spatial_axes: iter_vars, body: expr }) };
 
     Ok(Tensor(Arc::new(node)))
 }

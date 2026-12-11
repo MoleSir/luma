@@ -1,7 +1,7 @@
 use luma_tvm::ir::{DType, FloatDType, tirx};
-use luma_tvm::runtime::{CompiledKernel, Tensor};
-use luma_tvm::runtime::target::Cpu;
 use luma_tvm::runtime::c::CCompiledKernel;
+use luma_tvm::runtime::target::Cpu;
+use luma_tvm::runtime::{CompiledKernel, Tensor};
 
 fn main() {
     if let Err(err) = result_main() {
@@ -16,18 +16,12 @@ fn result_main() -> anyhow::Result<()> {
     let c = Tensor::randn(0.0, 1.0, (1024, 1024), (&cpu, FloatDType::F32))?;
     let ans = a.matmul(&b)?;
 
-    let tests = [
-        ("gemm", gemm()?),
-        ("gemm_block", gemm_block()?),
-        ("schedule1", schedule1()?),
-        // TODO compile error
-        // ("schedule2", schedule2()?),
-    ];
+    let tests = [("gemm", gemm()?), ("gemm_block", gemm_block()?), ("schedule1", schedule1()?), ("schedule2", schedule2()?)];
 
     for (name, func) in tests {
         let exe = func.compile::<CCompiledKernel>(&Default::default())?;
         exe.run(&[a.dynamic(), b.dynamic(), c.dynamic()])?;
-    
+
         println!("{}: {}", name, c.allclose(&ans, 1e-3, 1e-3)?);
     }
 
@@ -83,9 +77,8 @@ fn gemm_block() -> anyhow::Result<tirx::Function> {
             let mut block2 = tirx::BlockBuilder::new("tmm-init");
             let vi1 = block2.axis_spatial("vi1", 16, i1);
             let vj1 = block2.axis_spatial("vj1", 16, j1);
-            
-            block2.body(c.store([&vi0*16 + vi1, &vj0*16 + vj1], 0.0));
-            block2.build().unwrap()
+
+            block2.build(c.store([&vi0 * 16 + vi1, &vj0 * 16 + vj1], 0.0))
         });
         block1.init(init);
 
@@ -95,17 +88,14 @@ fn gemm_block() -> anyhow::Result<tirx::Function> {
             let vj1 = block2.axis_spatial("vj1", 16, j1);
             let vk1 = block2.axis_reduce("vk1", 16, k1);
 
-            let va = a.load([&vi0*16+&vi1, &vk0*16+&vk1]);
-            let vb = b.load([&vk0*16+&vk1, &vj0*16+&vj1]);
-            let vc = c.load([&vi0*16+&vi1, &vj0*16+&vj1]);
+            let va = a.load([&vi0 * 16 + &vi1, &vk0 * 16 + &vk1]);
+            let vb = b.load([&vk0 * 16 + &vk1, &vj0 * 16 + &vj1]);
+            let vc = c.load([&vi0 * 16 + &vi1, &vj0 * 16 + &vj1]);
 
-            block2.body(c.store([&vi0*16+&vi1, &vj0*16+&vj1], va * vb + vc));
-            block2.build().unwrap()
+            block2.build(c.store([&vi0 * 16 + &vi1, &vj0 * 16 + &vj1], va * vb + vc))
         });
-        block1.body(body);
 
-        block1.build().unwrap()
-
+        block1.build(body)
     });
 
     Ok(func_builder.build(body))
@@ -129,10 +119,8 @@ fn gemm() -> anyhow::Result<tirx::Function> {
         let va = a.load([&vi, &vk]);
         let vb = b.load([&vk, &vj]);
         let vc = c.load([&vi, &vj]);
-    
-        block.body(c.store([&vi, &vj], va * vb + vc));
 
-        block.build().expect("failed to build the GEMM block")
+        block.build(c.store([&vi, &vj], va * vb + vc))
     });
 
     Ok(func_builder.build(body))

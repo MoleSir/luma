@@ -623,10 +623,12 @@ impl<'a> Printer<'a> {
                         Expr::Var(var) if self.active_vars.contains_key(var) => {
                             conditions.push(format!("{} == 0", self.var_name(var)?));
                         }
+                        // Split/fused reduce axes can map to expressions such as
+                        // `k0 * 16 + k1`. For non-negative loop variables the
+                        // reduction starts when that expression is zero.
                         _ => {
-                            return Err(CCompileError::Unsupported(
-                                "init requires each reduce axis to map directly to a loop var".to_string(),
-                            ));
+                            let value = self.expr(value)?;
+                            conditions.push(format!("({value}) == 0"));
                         }
                     }
                 }
@@ -900,8 +902,7 @@ mod tests {
         let body = grid([("i", 4)], |[i]| {
             let mut block = BlockBuilder::new("C");
             let vi = block.axis_spatial("vi", 4, i);
-            block.body(c.store([&vi], a.load([&vi]) + b.load([&vi])));
-            block.build().unwrap()
+            block.build(c.store([&vi], a.load([&vi]) + b.load([&vi])))
         });
         builder.build(body)
     }
@@ -925,8 +926,7 @@ mod tests {
             let mut block = BlockBuilder::new("B");
             let vi = block.axis_spatial("vi", 3, i);
             let vj = block.axis_spatial("vj", 2, j);
-            block.body(Stmt::Seq(vec![view.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]));
-            block.build().unwrap()
+            block.build(Stmt::Seq(vec![view.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]))
         });
 
         let generated = generate_c(&builder.build(body)).unwrap();
@@ -945,8 +945,7 @@ mod tests {
             let vj = block.axis_spatial("vj", 3, j);
             let temp = Buffer::new_strided("T", [2, 3], DType::F32, crate::ir::tirx::BufferKind::Local, vec![4, 1], 5).unwrap();
             block.alloc_buffer(temp.clone());
-            block.body(Stmt::Seq(vec![temp.store([&vi, &vj], out.load([&vi, &vj])), out.store([&vi, &vj], temp.load([&vi, &vj]))]));
-            block.build().unwrap()
+            block.build(Stmt::Seq(vec![temp.store([&vi, &vj], out.load([&vi, &vj])), out.store([&vi, &vj], temp.load([&vi, &vj]))]))
         });
 
         let generated = generate_c(&builder.build(body)).unwrap();
@@ -962,8 +961,7 @@ mod tests {
         let body = grid([("i", 4)], |[i]| {
             let mut block = BlockBuilder::new("B");
             let vi = block.axis_spatial("vi", 4, i);
-            block.body(a.store([&vi], 1.0f32));
-            block.build().unwrap()
+            block.build(a.store([&vi], 1.0f32))
         });
 
         assert!(matches!(generate_c(&builder.build(body)), Err(CCompileError::Unsupported(_))));
@@ -1025,15 +1023,13 @@ mod tests {
             let mut block = BlockBuilder::new("write");
             let vi = block.axis_spatial("vi", 3, i);
             let vj = block.axis_spatial("vj", 2, j);
-            block.body(view.store([&vi, &vj], 1.0f32));
-            block.build().unwrap()
+            block.build(view.store([&vi, &vj], 1.0f32))
         });
         let read = grid([("i", 2), ("j", 3)], |[i, j]| {
             let mut block = BlockBuilder::new("read");
             let vi = block.axis_spatial("vi", 2, i);
             let vj = block.axis_spatial("vj", 3, j);
-            block.body(out.store([&vi, &vj], base.load([&vi, &vj])));
-            block.build().unwrap()
+            block.build(out.store([&vi, &vj], base.load([&vi, &vj])))
         });
 
         let generated = generate_c(&builder.build(Stmt::Seq(vec![write, read]))).unwrap();

@@ -1,5 +1,5 @@
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
-use crate::ir::{Shape, BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp, tirx};
+use crate::ir::{BinaryOp, CmpOp, DType, FloatUnaryOp, Shape, UnaryOp, tirx};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);

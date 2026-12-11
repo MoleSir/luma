@@ -1,5 +1,5 @@
 use crate::ir::tirx::{
-    Block, BlockStmt, Buffer, BufferKind, Error, Expr, ForKind, ForStmt, Function, IterType, IterVar, Param, ParamKind, Result, Stmt, Var,
+    Block, BlockStmt, Buffer, BufferKind, Expr, ForKind, ForStmt, Function, IterType, IterVar, Param, ParamKind, Stmt, Var,
 };
 use crate::ir::{AttrValue, DType, Shape};
 use std::collections::{HashMap, HashSet};
@@ -35,16 +35,15 @@ pub struct BlockBuilder {
     init: Option<Stmt>,
     alloc_buffers: Vec<Buffer>,
     predicate: Option<Expr>,
-    body: Option<Stmt>,
 }
 
 impl BlockBuilder {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), axes: Vec::new(), init: None, alloc_buffers: Vec::new(), predicate: None, body: None }
+        Self { name: name.into(), axes: Vec::new(), init: None, alloc_buffers: Vec::new(), predicate: None }
     }
 
-    pub fn axis_remap<const N: usize, S, E>(&mut self, names: [S; N], kinds: [IterType; N], lens: [usize; N], values: [E; N]) -> [Var; N] 
-    where   
+    pub fn axis_remap<const N: usize, S, E>(&mut self, names: [S; N], kinds: [IterType; N], lens: [usize; N], values: [E; N]) -> [Var; N]
+    where
         S: Into<String>,
         E: Into<Expr>,
     {
@@ -52,14 +51,9 @@ impl BlockBuilder {
         let mut kinds = kinds.into_iter();
         let mut lens = lens.into_iter();
         let mut values = values.into_iter();
-    
+
         std::array::from_fn(|_| {
-            self.axis(
-                names.next().unwrap().into(),
-                kinds.next().unwrap(),
-                lens.next().unwrap(),
-                values.next().unwrap().into(),
-            )
+            self.axis(names.next().unwrap().into(), kinds.next().unwrap(), lens.next().unwrap(), values.next().unwrap().into())
         })
     }
 
@@ -101,16 +95,8 @@ impl BlockBuilder {
         self
     }
 
-    pub fn body(&mut self, stmt: Stmt) -> &mut Self {
-        self.body = Some(stmt);
-        self
-    }
-
-    pub fn build(self) -> Result<Stmt> {
-        let BlockBuilder { name, axes, init, alloc_buffers, predicate, body } = self;
-
-        // 取出 body 计算部分
-        let body = body.ok_or_else(|| Error::MissingBody(name.to_string()))?;
+    pub fn build(self, body: Stmt) -> Stmt {
+        let BlockBuilder { name, axes, init, alloc_buffers, predicate } = self;
 
         // 拆开对应的 itervar 和 expr
         let mut domains = HashMap::new();
@@ -124,7 +110,7 @@ impl BlockBuilder {
 
         let block = Block { name, iter_vars, body: Box::new(body), init: init.map(Box::new), alloc_buffers };
 
-        Ok(Stmt::Block(BlockStmt { iter_values, predicate: predicate.unwrap_or(Expr::boolean(true)), block: Box::new(block) }))
+        Stmt::Block(BlockStmt { iter_values, predicate: predicate.unwrap_or(Expr::boolean(true)), block: Box::new(block) })
     }
 }
 
@@ -250,8 +236,8 @@ mod tests {
             let vi = builder.axis_spatial("vi", 128, i);
             let vj = builder.axis_spatial("vj", 128, j);
             let vk = builder.axis_reduce("vk", 128, k);
-            builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
-            builder.build().unwrap()
+            builder.init(c.store([&vi, &vj], 0.0f32));
+            builder.build(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])))
         });
 
         let func = func_builder.build(body);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ir::tirx::{BlockBuilder, FunctionBuilder, Stmt, grid};
+use crate::ir::tirx::{BlockBuilder, BufferKind, FunctionBuilder, Stmt, grid};
 use crate::ir::{DType, Layout};
 
 fn gemm() -> Function {
@@ -13,8 +13,8 @@ fn gemm() -> Function {
         let vi = builder.axis_spatial("vi", 128, i);
         let vj = builder.axis_spatial("vj", 128, j);
         let vk = builder.axis_reduce("vk", 128, k);
-        builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
-        builder.build().unwrap()
+        builder.init(c.store([&vi, &vj], 0.0f32));
+        builder.build(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])))
     });
 
     func_builder.build(body)
@@ -335,8 +335,7 @@ fn block_reads_exclude_buffers_aliasing_writes() {
         let mut block = BlockBuilder::new("B");
         let vi = block.axis_spatial("vi", 2, i);
         let vj = block.axis_spatial("vj", 3, j);
-        block.body(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]));
-        block.build().unwrap()
+        block.build(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]))
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();
@@ -359,8 +358,7 @@ fn block_reads_include_independent_buffers() {
         let mut block = BlockBuilder::new("B");
         let vi = block.axis_spatial("vi", 2, i);
         let vj = block.axis_spatial("vj", 3, j);
-        block.body(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], b.load([&vi, &vj]))]));
-        block.build().unwrap()
+        block.build(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], b.load([&vi, &vj]))]))
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();
@@ -382,8 +380,7 @@ fn block_written_data_deduplicates_aliases() {
         let mut block = BlockBuilder::new("B");
         let vi = block.axis_spatial("vi", 3, i);
         let vj = block.axis_spatial("vj", 2, j);
-        block.body(view.store([&vi, &vj], 0.0f32));
-        block.build().unwrap()
+        block.build(view.store([&vi, &vj], 0.0f32))
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();
@@ -391,4 +388,53 @@ fn block_written_data_deduplicates_aliases() {
     let written = schedule.block_written_data(&block).unwrap();
 
     assert_eq!(written, vec![a.data_ptr()]);
+}
+
+fn fixed_loop(len: usize) -> Function {
+    let mut builder = FunctionBuilder::new("fixed");
+    let out = builder.param_output("Y", [len], DType::F32);
+    let body = grid([("i", len)], |[i]| {
+        let mut block = BlockBuilder::new("B");
+        let vi = block.axis_spatial("vi", len, i);
+        block.build(out.store([&vi], 0.0f32))
+    });
+    builder.build(body)
+}
+
+#[test]
+fn split_honors_explicit_outer_factor() {
+    let mut schedule = Schedule::new(fixed_loop(130)).unwrap();
+    let block = schedule.get_block("B").unwrap();
+    let i = schedule.get_loops(&block).unwrap()[0].clone();
+
+    let [outer, inner] = schedule.split(&i, (16, ())).unwrap();
+    assert_eq!(schedule.get_loop_extent(&outer).unwrap(), 16);
+    assert_eq!(schedule.get_loop_extent(&inner).unwrap(), 9);
+
+    let text = schedule.function().unwrap().to_string();
+    assert!(text.contains("i_0 * 9 + i_1 < 130"), "{text}");
+}
+
+#[test]
+fn split_accepts_array_and_optional_factors() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let block = schedule.get_block("C").unwrap();
+    let i = schedule.get_loops(&block).unwrap()[0].clone();
+    let [outer, inner] = schedule.split(&i, [None, Some(32)]).unwrap();
+    assert_eq!(schedule.get_loop_extent(&outer).unwrap(), 4);
+    assert_eq!(schedule.get_loop_extent(&inner).unwrap(), 32);
+
+    let factors: [usize; 3] = [Some(4), Some(8), Some(4)].into_factors(128).unwrap();
+    assert_eq!(factors, [4, 8, 4]);
+    let factors: [usize; 3] = [None, Some(16), Some(2)].into_factors(128).unwrap();
+    assert_eq!(factors, [4, 16, 2]);
+    assert!(matches!(<[Option<usize>; 3]>::into_factors([None, None, Some(2)], 128), Err(Error::InvalidFactors(_))));
+}
+
+#[test]
+fn split_rejects_factors_that_do_not_cover_length() {
+    let mut schedule = Schedule::new(gemm()).unwrap();
+    let block = schedule.get_block("C").unwrap();
+    let i = schedule.get_loops(&block).unwrap()[0].clone();
+    assert!(matches!(schedule.split(&i, [2, 2]), Err(Error::InvalidFactors(_))));
 }

@@ -15,6 +15,9 @@ pub enum Error {
     #[error("split factor must be positive, got {0}")]
     InvalidFactor(usize),
 
+    #[error("invalid split factors: {0}")]
+    InvalidFactors(String),
+
     #[error("cannot fuse loops: {0}")]
     InvalidFuse(String),
 

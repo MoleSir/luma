@@ -380,7 +380,7 @@ fn reduce_identity(kind: ReduceKind, dtype: DType) -> Result<tirx::Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::te::{compute, max, placeholder, axis_reduce, sum};
+    use crate::ir::te::{axis_reduce, compute, max, placeholder, sum};
     use crate::ir::{FloatUnaryOp, UnaryOp};
 
     fn gemm() -> (Tensor, Tensor, Tensor) {

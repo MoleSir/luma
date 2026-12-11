@@ -96,9 +96,8 @@ fn tir_matmul() -> anyhow::Result<tirx::Function> {
 
         let v = buf_a.load([&vi, &vk]) * buf_b.load([&vk, &vj]) + buf_c.load([&vi, &vj]);
         let body = buf_c.store([&vi, &vj], v);
-        block.body(body);
 
-        block.build().unwrap()
+        block.build(body)
     });
 
     let function = builder.build(body);
@@ -130,9 +129,8 @@ fn tir_matmul_relu() -> anyhow::Result<tirx::Function> {
 
         let v = buf_a.load([&vi, &vk]) * buf_b.load([&vk, &vj]) + buf_y.load([&vi, &vj]);
         let body = buf_y.store([&vi, &vj], v);
-        block.body(body);
 
-        block.build().unwrap()
+        block.build(body)
     });
 
     let relu_body = tirx::grid([("i", 128), ("j", 128)], |[i, j]| {
@@ -143,9 +141,8 @@ fn tir_matmul_relu() -> anyhow::Result<tirx::Function> {
         let v = buf_y.load([&vi, &vj]);
         let v = tirx::max(0.0, v);
         let body = buf_c.store([&vi, &vj], v);
-        block.body(body);
 
-        block.build().unwrap()
+        block.build(body)
     });
 
     let function = builder.build(tirx::Stmt::Seq(vec![mm_body, relu_body]));
