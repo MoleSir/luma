@@ -1,6 +1,5 @@
 use super::{Error, Result};
-use crate::ir::{BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType, tirx};
-use luma_tensor::Shape;
+use crate::ir::{Shape, BinaryOp, CmpOp, DType, FloatDType, FloatUnaryOp, IntDType, UnaryOp, VarType, tirx};
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -60,8 +59,12 @@ impl Tensor {
         &self.name
     }
 
-    pub fn shape(&self) -> &[usize] {
-        self.shape.dims()
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    pub fn rank(&self) -> usize {
+        self.shape.rank()
     }
 
     pub fn dtype(&self) -> Result<DType> {

@@ -1,6 +1,7 @@
 use super::{Dim, DimCoordinates, DimNCoordinates};
 use crate::{Error, Result};
 use std::vec;
+use std::ops::{Index, Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape(pub(crate) Vec<usize>);
@@ -138,6 +139,55 @@ impl Shape {
     }
 }
 
+impl Index<usize> for Shape {
+    type Output = usize;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<Range<usize>> for Shape {
+    type Output = [usize];
+    fn index(&self, index: Range<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<RangeTo<usize>> for Shape {
+    type Output = [usize];
+    fn index(&self, index: RangeTo<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<RangeFrom<usize>> for Shape {
+    type Output = [usize];
+    fn index(&self, index: RangeFrom<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<RangeFull> for Shape {
+    type Output = [usize];
+    fn index(&self, index: RangeFull) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<RangeInclusive<usize>> for Shape {
+    type Output = [usize];
+    fn index(&self, index: RangeInclusive<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl Index<RangeToInclusive<usize>> for Shape {
+    type Output = [usize];
+    fn index(&self, index: RangeToInclusive<usize>) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
 impl<const C: usize> From<&[usize; C]> for Shape {
     fn from(dims: &[usize; C]) -> Self {
         Self(dims.to_vec())
@@ -218,3 +268,25 @@ impl_from_tuple!((usize, usize, usize), 0, 1, 2);
 impl_from_tuple!((usize, usize, usize, usize), 0, 1, 2, 3);
 impl_from_tuple!((usize, usize, usize, usize, usize), 0, 1, 2, 3, 4);
 impl_from_tuple!((usize, usize, usize, usize, usize, usize), 0, 1, 2, 3, 4, 5);
+
+impl Shape {
+    pub fn iter(&self) -> std::slice::Iter<'_, usize> {
+        self.0.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, usize> {
+        self.0.iter_mut()
+    }
+}
+
+impl PartialEq<[usize]> for Shape {
+    fn eq(&self, other: &[usize]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[usize; N]> for Shape {
+    fn eq(&self, other: &[usize; N]) -> bool {
+        self.0.as_slice() == other
+    }
+}

@@ -80,7 +80,7 @@ pub fn lower_node(graph: &Graph, index: usize, name: &str, node: &Node) -> TvmCo
             if dims.len() != 1 {
                 return Err(TvmCompileError::UnsupportedNode { node: index, op: format!("{} only supports one reduce axis", node.op) });
             }
-            let keepdim = out_value.shape.rank() == inputs[0].shape().len();
+            let keepdim = out_value.shape.rank() == inputs[0].shape().rank();
             te::ops::reduce(&inputs[0], kind, dims[0], keepdim)?
         }
         NodeOp::Reshape => {

@@ -1,23 +1,11 @@
 use crate::ir::te::{self, Expr, ReduceKind, Result, Tensor};
-use crate::ir::{BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp, tirx};
+use crate::ir::{Shape, BinaryOp, CmpOp, DType, FloatUnaryOp, UnaryOp, tirx};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
 
 fn unique_name(prefix: &str) -> String {
     format!("{prefix}_{}", NEXT_NAME.fetch_add(1, Ordering::Relaxed))
-}
-
-pub fn matmul_kernel(m: usize, n: usize, k: usize, dtype: DType) -> Result<Tensor> {
-    let a = te::placeholder([m, k], dtype, unique_name("A"))?;
-    let b = te::placeholder([k, n], dtype, unique_name("B"))?;
-    let iter_k = te::reduce_axis("k", k);
-    let k = &iter_k.var;
-    te::compute([m, n], unique_name("matmul"), |axes| {
-        let i = &axes[0];
-        let j = &axes[1];
-        te::sum(a.at([i, k]) * b.at([k, j]), iter_k.clone())
-    })
 }
 
 /// Batched matrix multiplication.
@@ -27,11 +15,12 @@ pub fn matmul_kernel(m: usize, n: usize, k: usize, dtype: DType) -> Result<Tenso
 pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     let a_shape = a.shape();
     let b_shape = b.shape();
-    let rank = a_shape.len();
-    if rank < 2 || b_shape.len() != rank {
+    let rank = a_shape.rank();
+    if rank < 2 || b_shape.rank() != rank {
         return Err(te::Error::Unsupported(format!("matmul requires equal ranks >= 2, got {:?} and {:?}", a_shape, b_shape)));
     }
 
+    // (..., m, k) @ (..., k, n)
     let (m, k) = (a_shape[rank - 2], a_shape[rank - 1]);
     let (k2, n) = (b_shape[rank - 2], b_shape[rank - 1]);
     if k != k2 || a_shape[..rank - 2] != b_shape[..rank - 2] {
@@ -69,7 +58,7 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor> {
 
 /// Reduce one axis with Sum/Max/Min.
 pub fn reduce(a: &Tensor, kind: ReduceKind, axis: usize, keepdim: bool) -> Result<Tensor> {
-    let input_shape = a.shape();
+    let input_shape = a.shape().dims();
     if axis >= input_shape.len() {
         return Err(te::Error::InvalidReduceAxis(format!("{axis} for rank {}", input_shape.len())));
     }
@@ -101,10 +90,10 @@ pub fn reduce(a: &Tensor, kind: ReduceKind, axis: usize, keepdim: bool) -> Resul
 }
 
 /// Reshape preserving row-major element order.
-pub fn reshape(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
+pub fn reshape(a: &Tensor, shape: impl Into<Shape>) -> Result<Tensor> {
     let out_shape = shape.into();
-    let in_numel = a.shape().iter().product::<usize>();
-    let out_numel = out_shape.iter().product::<usize>();
+    let in_numel = a.shape().element_count();
+    let out_numel = out_shape.element_count();
     if in_numel != out_numel {
         return Err(te::Error::Unsupported(format!("reshape cannot change element count: {:?} -> {:?}", a.shape(), out_shape)));
     }
@@ -119,8 +108,8 @@ pub fn reshape(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
         }
 
         let mut remaining = flat;
-        let mut indices = vec![Expr::from(0usize); a.shape().len()];
-        for axis in (0..a.shape().len()).rev() {
+        let mut indices = vec![Expr::from(0usize); a.shape().rank()];
+        for axis in (0..a.shape().rank()).rev() {
             let dim = a.shape()[axis];
             indices[axis] = te::floormod(remaining.clone(), dim);
             remaining = te::floordiv(remaining, dim);
@@ -131,11 +120,11 @@ pub fn reshape(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
 
 /// Swap two axes.
 pub fn transpose(a: &Tensor, d1: usize, d2: usize) -> Result<Tensor> {
-    let rank = a.shape().len();
+    let rank = a.shape().rank();
     if d1 >= rank || d2 >= rank {
         return Err(te::Error::Unsupported(format!("transpose axes {d1}, {d2} out of range for rank {rank}")));
     }
-    let mut out_shape = a.shape().to_vec();
+    let mut out_shape = a.shape().dims().to_vec();
     out_shape.swap(d1, d2);
     copy(a, out_shape, "transpose", |out_axes| {
         let mut indices: Vec<Expr> = out_axes.iter().map(Expr::from).collect();
@@ -146,7 +135,7 @@ pub fn transpose(a: &Tensor, d1: usize, d2: usize) -> Result<Tensor> {
 
 /// Permute all axes.
 pub fn permute(a: &Tensor, dims: &[usize]) -> Result<Tensor> {
-    let rank = a.shape().len();
+    let rank = a.shape().rank();
     let mut seen = vec![false; rank];
     if dims.len() != rank || dims.iter().any(|&dim| dim >= rank || std::mem::replace(&mut seen[dim], true)) {
         return Err(te::Error::Unsupported(format!("invalid permute {dims:?} for rank {rank}")));
@@ -162,14 +151,14 @@ pub fn permute(a: &Tensor, dims: &[usize]) -> Result<Tensor> {
 }
 
 /// Broadcast a tensor to `shape`, right-aligning dimensions.
-pub fn broadcast(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
+pub fn broadcast(a: &Tensor, shape: impl Into<Shape>) -> Result<Tensor> {
     let out_shape = shape.into();
     let in_shape = a.shape();
-    if out_shape.len() < in_shape.len() {
+    if out_shape.rank() < in_shape.rank() {
         return Err(te::Error::Unsupported(format!("cannot broadcast {:?} to {:?}", in_shape, out_shape)));
     }
 
-    let offset = out_shape.len() - in_shape.len();
+    let offset = out_shape.rank() - in_shape.rank();
     for (i, &dim) in in_shape.iter().enumerate() {
         let out_dim = out_shape[offset + i];
         if dim != 1 && dim != out_dim {
@@ -189,15 +178,15 @@ pub fn broadcast(a: &Tensor, shape: impl Into<Vec<usize>>) -> Result<Tensor> {
 /// Remove a size-one dimension.
 pub fn squeeze(a: &Tensor, dim: usize) -> Result<Tensor> {
     let in_shape = a.shape();
-    if dim >= in_shape.len() || in_shape[dim] != 1 {
+    if dim >= in_shape.rank() || in_shape[dim] != 1 {
         return Err(te::Error::Unsupported(format!("cannot squeeze dim {dim} of {:?}", in_shape)));
     }
-    let mut out_shape = in_shape.to_vec();
+    let mut out_shape = in_shape.dims().to_vec();
     out_shape.remove(dim);
 
     copy(a, out_shape, "squeeze", |out_axes| {
-        let mut indices = Vec::with_capacity(in_shape.len());
-        for axis in 0..in_shape.len() {
+        let mut indices = Vec::with_capacity(in_shape.rank());
+        for axis in 0..in_shape.rank() {
             if axis == dim {
                 indices.push(Expr::from(0usize));
             } else if axis < dim {
@@ -213,20 +202,20 @@ pub fn squeeze(a: &Tensor, dim: usize) -> Result<Tensor> {
 /// Insert a size-one dimension.
 pub fn unsqueeze(a: &Tensor, dim: usize) -> Result<Tensor> {
     let in_shape = a.shape();
-    if dim > in_shape.len() {
+    if dim > in_shape.rank() {
         return Err(te::Error::Unsupported(format!("cannot unsqueeze dim {dim} of {:?}", in_shape)));
     }
-    let mut out_shape = in_shape.to_vec();
+    let mut out_shape = in_shape.dims().to_vec();
     out_shape.insert(dim, 1);
 
     copy(a, out_shape, "unsqueeze", |out_axes| {
-        (0..in_shape.len())
+        (0..in_shape.rank())
             .map(|axis| if axis < dim { Expr::from(&out_axes[axis]) } else { Expr::from(&out_axes[axis + 1]) })
             .collect()
     })
 }
 
-fn copy<F>(a: &Tensor, out_shape: Vec<usize>, name: &str, map: F) -> Result<Tensor>
+fn copy<F>(a: &Tensor, out_shape: impl Into<Shape>, name: &str, map: F) -> Result<Tensor>
 where
     F: FnOnce(&[tirx::Var]) -> Vec<Expr>,
 {
@@ -242,25 +231,25 @@ pub fn binary(a: &Tensor, b: &Tensor, op: BinaryOp) -> Result<Tensor> {
             return Err(te::Error::DTypeMismatch { lhs: a.dtype()?.into(), rhs: b.dtype()?.into() });
         }
     }
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("binary"), |axes| Expr::binary(a.at(axes), b.at(axes), op))
 }
 
 /// Elementwise binary op with a scalar on the right-hand side.
 pub fn binary_scalar_rhs(a: &Tensor, scalar: impl Into<Expr>, op: BinaryOp) -> Result<Tensor> {
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("binary_scalar_rhs"), |axes| Expr::binary(a.at(axes), scalar, op))
 }
 
 /// Elementwise binary op with a scalar on the left-hand side.
 pub fn binary_scalar_lhs(scalar: impl Into<Expr>, b: &Tensor, op: BinaryOp) -> Result<Tensor> {
-    let shape = b.shape().to_vec();
+    let shape = b.shape();
     te::compute(shape, unique_name("binary_scalar_lhs"), |axes| Expr::binary(scalar, b.at(axes), op))
 }
 
 /// Elementwise unary op.
 pub fn unary(a: &Tensor, op: UnaryOp) -> Result<Tensor> {
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("unary"), |axes| Expr::Unary { op, value: Box::new(a.at(axes)) })
 }
 
@@ -276,19 +265,19 @@ pub fn float_unary(a: &Tensor, op: FloatUnaryOp) -> Result<Tensor> {
 /// Elementwise comparison of two tensors of the same shape.
 pub fn cmp(a: &Tensor, b: &Tensor, op: CmpOp) -> Result<Tensor> {
     same_shape(a, b)?;
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("cmp"), |axes| Expr::Cmp { op, lhs: Box::new(a.at(axes)), rhs: Box::new(b.at(axes)) })
 }
 
 /// Elementwise comparison with a scalar on the right-hand side.
 pub fn cmp_scalar(a: &Tensor, scalar: impl Into<Expr>, op: CmpOp) -> Result<Tensor> {
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("cmp_scalar"), |axes| Expr::Cmp { op, lhs: Box::new(a.at(axes)), rhs: Box::new(scalar.into()) })
 }
 
 /// Elementwise cast to `dtype`.
 pub fn cast(a: &Tensor, dtype: DType) -> Result<Tensor> {
-    let shape = a.shape().to_vec();
+    let shape = a.shape();
     te::compute(shape, unique_name("cast"), |axes| a.at(axes).cast(dtype))
 }
 
@@ -329,7 +318,7 @@ mod tests {
         let a = f32_tensor([2, 3]);
         let b = f32_tensor([2, 3]);
         let c = binary(&a, &b, BinaryOp::Add).unwrap();
-        assert_eq!(c.shape(), &[2, 3]);
+        assert_eq!(c.shape().dims(), &[2, 3]);
         assert_eq!(c.dtype().unwrap(), DType::F32);
     }
 
@@ -337,7 +326,7 @@ mod tests {
     fn binary_scalar_and_cmp_build_tensors() {
         let a = f32_tensor([2, 3]);
         let c = binary_scalar_rhs(&a, 2.0f32, BinaryOp::Mul).unwrap();
-        assert_eq!(c.shape(), &[2, 3]);
+        assert_eq!(c.shape().dims(), &[2, 3]);
 
         let mask = cmp_scalar(&a, 0.0f32, CmpOp::Gt).unwrap();
         assert_eq!(mask.dtype().unwrap(), DType::Bool);

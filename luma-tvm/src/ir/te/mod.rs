@@ -9,19 +9,19 @@ use crate::ir::{DType, Shape};
 pub use lower::*;
 pub mod ops;
 
-pub fn placeholder(shape: impl Into<Vec<usize>>, dtype: DType, name: impl Into<String>) -> Result<Tensor> {
-    let node = TensorNode { name: name.into(), shape: Shape::new(shape), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
+pub fn placeholder(shape: impl Into<Shape>, dtype: DType, name: impl Into<String>) -> Result<Tensor> {
+    let node = TensorNode { name: name.into(), shape: shape.into(), op: TensorOp::Placeholder(PlaceholderOp { dtype }) };
     Ok(Tensor(Arc::new(node)))
 }
 
-pub fn compute<F>(shape: impl Into<Vec<usize>>, name: impl Into<String>, f: F) -> Result<Tensor>
+pub fn compute<F>(shape: impl Into<Shape>, name: impl Into<String>, f: F) -> Result<Tensor>
 where
     F: FnOnce(&[Var]) -> Expr,
 {
     let shape = shape.into();
 
     // 为每个 dims 生成一个 IterVar
-    let iter_vars: Vec<IterVar> = shape.iter().enumerate().map(|(i, &len)| IterVar::spatial(format!("iter{}", i), len)).collect();
+    let iter_vars: Vec<IterVar> = shape.dims().iter().enumerate().map(|(i, &len)| IterVar::spatial(format!("iter{}", i), len)).collect();
     let vars: Vec<Var> = iter_vars.iter().map(|iter_var| iter_var.var.clone()).collect();
 
     // 传入 F 获得表达式
@@ -30,7 +30,7 @@ where
     // inputs / reduce_axes / dtype 都从 body 推导，ComputeOp 只保存计算信息
     let node = TensorNode {
         name: name.into(),
-        shape: Shape::new(shape),
+        shape,
         op: TensorOp::Compute(ComputeOp { spatial_axes: iter_vars, body: expr }),
     };
 
@@ -79,10 +79,10 @@ mod tests {
     fn tensor_metadata() {
         let (a, _, c) = gemm();
         assert_eq!(a.name(), "A");
-        assert_eq!(a.shape(), &[4, 4]);
+        assert_eq!(a.shape().dims(), &[4, 4]);
         assert_eq!(a.dtype().unwrap(), DType::F32);
         assert_eq!(c.name(), "C");
-        assert_eq!(c.shape(), &[4, 4]);
+        assert_eq!(c.shape().dims(), &[4, 4]);
         assert_eq!(c.dtype().unwrap(), DType::F32);
         assert_ne!(a, c);
     }

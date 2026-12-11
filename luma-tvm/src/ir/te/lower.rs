@@ -77,12 +77,12 @@ impl<'a> Lowering<'a> {
             let dtype = tensor.dtype()?;
             // 根据 tensor 的类型获取 buffer 对象
             let buffer = if matches!(tensor.op(), TensorOp::Placeholder(_)) {
-                func_builder.param_tensor(tensor.name(), tensor.shape().to_vec(), dtype)
+                func_builder.param_tensor(tensor.name(), tensor.shape(), dtype)
             } else if tensor == self.output {
-                func_builder.param_output(tensor.name(), tensor.shape().to_vec(), dtype)
+                func_builder.param_output(tensor.name(), tensor.shape(), dtype)
             } else {
                 // 中间 compute 在当前函数中临时申请 buffer。
-                let buffer = func_builder.alloc_buffer(tensor.name(), tensor.shape().to_vec(), dtype);
+                let buffer = func_builder.alloc_buffer(tensor.name(), tensor.shape(), dtype);
                 self.alloc_buffers.push(buffer.clone());
                 buffer
             };
@@ -201,10 +201,10 @@ impl<'a> Lowering<'a> {
             Expr::Var { var, .. } => Ok(LoweredExpr::new(var.expr())),
             Expr::Load { tensor, indices } => {
                 let buffer = self.buffers.get(&tensor).cloned().ok_or_else(|| Error::UnknownTensor(tensor.name().to_string()))?;
-                if indices.len() != tensor.shape().len() {
+                if indices.len() != tensor.rank() {
                     return Err(Error::IndexCountMismatch {
                         tensor: tensor.name().to_string(),
-                        expected: tensor.shape().len(),
+                        expected: tensor.rank(),
                         got: indices.len(),
                     });
                 }
