@@ -39,9 +39,8 @@ fn schedule1() -> anyhow::Result<tirx::Function> {
 
     let mut sch = tirx::Schedule::new(gemm)?;
     let block_mm = sch.get_block("tmm-16x16")?;
-    let ijk = sch.get_loops(&block_mm)?;
-    let (i, j, k) = (&ijk[0], &ijk[1], &ijk[2]);
-    let (i0, i1) = sch.split(i, 4)?;
+    let [i, j, k] = sch.get_loops_n::<3>(&block_mm)?;
+    let (i0, i1) = sch.split(&i, 4)?;
     sch.reorder(&block_mm, &[i0, j.clone(), i1, k.clone()])?;
 
     let function = sch.function()?;
@@ -74,37 +73,37 @@ fn gemm_block() -> anyhow::Result<tirx::Function> {
     let c = func_builder.param_output("C", [1024, 1024], DType::F32);
 
     let body = tirx::grid([("i0", 64), ("j0", 64), ("k0", 64)], |[i0, j0, k0]| {
-        let mut block1 = tirx::BlockBuilder::new();
-        let vi0 = block1.spatial_axis("vi0", 64, i0);
-        let vj0 = block1.spatial_axis("vj0", 64, j0);
-        let vk0 = block1.reduce_axis("vk0", 64, k0);
+        let mut block1 = tirx::BlockBuilder::new("tmm-16x16");
+        let vi0 = block1.axis_spatial("vi0", 64, i0);
+        let vj0 = block1.axis_spatial("vj0", 64, j0);
+        let vk0 = block1.axis_reduce("vk0", 64, k0);
 
         let init = tirx::grid([("i1", 16), ("j1", 16)], |[i1, j1]| {
-            let mut block2 = tirx::BlockBuilder::new();
-            let vi1 = block2.spatial_axis("vi1", 16, i1);
-            let vj1 = block2.spatial_axis("vj1", 16, j1);
+            let mut block2 = tirx::BlockBuilder::new("tmm-init");
+            let vi1 = block2.axis_spatial("vi1", 16, i1);
+            let vj1 = block2.axis_spatial("vj1", 16, j1);
             
             block2.body(c.store([&vi0*16 + vi1, &vj0*16 + vj1], 0.0));
-            block2.build("tmm_init").unwrap()
+            block2.build().unwrap()
         });
         block1.init(init);
 
         let body = tirx::grid([("i1", 16), ("j1", 16), ("k1", 16)], |[i1, j1, k1]| {
-            let mut block2 = tirx::BlockBuilder::new();
-            let vi1 = block2.spatial_axis("vi1", 16, i1);
-            let vj1 = block2.spatial_axis("vj1", 16, j1);
-            let vk1 = block2.reduce_axis("vk1", 16, k1);
+            let mut block2 = tirx::BlockBuilder::new("tmm");
+            let vi1 = block2.axis_spatial("vi1", 16, i1);
+            let vj1 = block2.axis_spatial("vj1", 16, j1);
+            let vk1 = block2.axis_reduce("vk1", 16, k1);
 
             let va = a.load([&vi0*16+&vi1, &vk0*16+&vk1]);
             let vb = b.load([&vk0*16+&vk1, &vj0*16+&vj1]);
             let vc = c.load([&vi0*16+&vi1, &vj0*16+&vj1]);
 
             block2.body(c.store([&vi0*16+&vi1, &vj0*16+&vj1], va * vb + vc));
-            block2.build("tmm").unwrap()
+            block2.build().unwrap()
         });
         block1.body(body);
 
-        block1.build("tmm-16x16").unwrap()
+        block1.build().unwrap()
 
     });
 
@@ -119,10 +118,10 @@ fn gemm() -> anyhow::Result<tirx::Function> {
     let c = func_builder.param_output("C", [1024, 1024], DType::F32);
 
     let body = tirx::grid([("i", 1024), ("j", 1024), ("k", 1024)], |[i, j, k]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 1024, i);
-        let vj = block.spatial_axis("vj", 1024, j);
-        let vk = block.reduce_axis("vk", 1024, k);
+        let mut block = tirx::BlockBuilder::new("C");
+        let vi = block.axis_spatial("vi", 1024, i);
+        let vj = block.axis_spatial("vj", 1024, j);
+        let vk = block.axis_reduce("vk", 1024, k);
 
         block.init(c.store([&vi, &vj], 0.0f32));
 
@@ -132,7 +131,7 @@ fn gemm() -> anyhow::Result<tirx::Function> {
     
         block.body(c.store([&vi, &vj], va * vb + vc));
 
-        block.build("C").expect("failed to build the GEMM block")
+        block.build().expect("failed to build the GEMM block")
     });
 
     Ok(func_builder.build(body))

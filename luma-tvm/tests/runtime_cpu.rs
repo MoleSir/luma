@@ -90,7 +90,7 @@ fn matmul() -> tirx::Function {
 fn matmul_size(m: usize, k: usize, n: usize) -> tirx::Function {
     let a = te::placeholder(vec![m, k], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![k, n], DType::F32, "B").unwrap();
-    let k = te::reduce_axis("k", k);
+    let k = te::axis_reduce("k", k);
     let c = te::compute(vec![m, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
     te::lower(&c).unwrap()
 }

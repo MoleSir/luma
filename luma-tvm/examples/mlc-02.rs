@@ -67,9 +67,8 @@ fn tir_schedule(jfactor: usize) -> anyhow::Result<tirx::Function> {
     let func = tir_matmul_relu()?;
     let mut sch = tirx::Schedule::new(func)?;
     let block_y = sch.get_block("Y")?;
-    let loops = sch.get_loops(&block_y)?;
-    let (i, j, k) = (&loops[0], &loops[1], &loops[2]);
-    let (j0, j1) = sch.split(j, jfactor)?;
+    let [i, j, k] = sch.get_loops_n::<3>(&block_y)?;
+    let (j0, j1) = sch.split(&j, jfactor)?;
     sch.reorder(&block_y, &[i.clone(), j0, k.clone(), j1])?;
     let func = sch.function()?;
     // print!("{}", func);
@@ -87,10 +86,10 @@ fn tir_matmul() -> anyhow::Result<tirx::Function> {
 
     // body 部分
     let body = tirx::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 128, i);
-        let vj = block.spatial_axis("vj", 128, j);
-        let vk = block.reduce_axis("vk", 128, k);
+        let mut block = tirx::BlockBuilder::new("C");
+        let vi = block.axis_spatial("vi", 128, i);
+        let vj = block.axis_spatial("vj", 128, j);
+        let vk = block.axis_reduce("vk", 128, k);
 
         let init = buf_c.store([&vi, &vj], 0.0);
         block.init(init);
@@ -99,7 +98,7 @@ fn tir_matmul() -> anyhow::Result<tirx::Function> {
         let body = buf_c.store([&vi, &vj], v);
         block.body(body);
 
-        block.build("C").unwrap()
+        block.build().unwrap()
     });
 
     let function = builder.build(body);
@@ -121,10 +120,10 @@ fn tir_matmul_relu() -> anyhow::Result<tirx::Function> {
 
     // body 部分
     let mm_body = tirx::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 128, i);
-        let vj = block.spatial_axis("vj", 128, j);
-        let vk = block.reduce_axis("vk", 128, k);
+        let mut block = tirx::BlockBuilder::new("Y");
+        let vi = block.axis_spatial("vi", 128, i);
+        let vj = block.axis_spatial("vj", 128, j);
+        let vk = block.axis_reduce("vk", 128, k);
 
         let init = buf_y.store([&vi, &vj], 0.0);
         block.init(init);
@@ -133,20 +132,20 @@ fn tir_matmul_relu() -> anyhow::Result<tirx::Function> {
         let body = buf_y.store([&vi, &vj], v);
         block.body(body);
 
-        block.build("Y").unwrap()
+        block.build().unwrap()
     });
 
     let relu_body = tirx::grid([("i", 128), ("j", 128)], |[i, j]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 128, i);
-        let vj = block.spatial_axis("vj", 128, j);
+        let mut block = tirx::BlockBuilder::new("C");
+        let vi = block.axis_spatial("vi", 128, i);
+        let vj = block.axis_spatial("vj", 128, j);
 
         let v = buf_y.load([&vi, &vj]);
         let v = tirx::max(0.0, v);
         let body = buf_c.store([&vi, &vj], v);
         block.body(body);
 
-        block.build("C").unwrap()
+        block.build().unwrap()
     });
 
     let function = builder.build(tirx::Stmt::Seq(vec![mm_body, relu_body]));

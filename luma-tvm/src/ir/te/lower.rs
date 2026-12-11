@@ -380,13 +380,13 @@ fn reduce_identity(kind: ReduceKind, dtype: DType) -> Result<tirx::Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::te::{compute, max, placeholder, reduce_axis, sum};
+    use crate::ir::te::{compute, max, placeholder, axis_reduce, sum};
     use crate::ir::{FloatUnaryOp, UnaryOp};
 
     fn gemm() -> (Tensor, Tensor, Tensor) {
         let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let b = placeholder(vec![4, 4], DType::F32, "B").unwrap();
-        let k = reduce_axis("k", 4);
+        let k = axis_reduce("k", 4);
         let c = compute(vec![4, 4], "C", |axes| sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
         (a, b, c)
     }
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn lowers_reduce_inside_expression() {
         let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
-        let k = reduce_axis("k", 4);
+        let k = axis_reduce("k", 4);
         let c = compute(vec![4], "C", |axes| sum(a.at([&axes[0], &k.var]), k.clone()) + 1.0f32).unwrap();
 
         let func = lower(&c).unwrap();
@@ -488,8 +488,8 @@ mod tests {
     #[test]
     fn lowers_multiple_reductions() {
         let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
-        let k1 = reduce_axis("k1", 4);
-        let k2 = reduce_axis("k2", 4);
+        let k1 = axis_reduce("k1", 4);
+        let k2 = axis_reduce("k2", 4);
         let c =
             compute(vec![4], "C", |axes| sum(a.at([&axes[0], &k1.var]), k1.clone()) + sum(a.at([&axes[0], &k2.var]), k2.clone())).unwrap();
 
@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn lowers_max_reduction_inside_expression() {
         let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
-        let k = reduce_axis("k", 4);
+        let k = axis_reduce("k", 4);
         let c = compute(vec![4], "C", |axes| max(a.at([&axes[0], &k.var]), k.clone()) - 1.0f32).unwrap();
 
         let func = lower(&c).unwrap();
@@ -515,8 +515,8 @@ mod tests {
     #[test]
     fn rejects_nested_reduction() {
         let a = placeholder(vec![4, 4], DType::F32, "A").unwrap();
-        let k1 = reduce_axis("k1", 4);
-        let k2 = reduce_axis("k2", 4);
+        let k1 = axis_reduce("k1", 4);
+        let k2 = axis_reduce("k2", 4);
         let c = compute(vec![4], "C", |axes| sum(sum(a.at([&axes[0], &k1.var]), k1.clone()), k2.clone())).unwrap();
         assert!(matches!(lower(&c), Err(Error::Unsupported(_))));
     }

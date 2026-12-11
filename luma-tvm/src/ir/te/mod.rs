@@ -37,7 +37,7 @@ where
     Ok(Tensor(Arc::new(node)))
 }
 
-pub fn reduce_axis(name: impl Into<String>, len: usize) -> IterVar {
+pub fn axis_reduce(name: impl Into<String>, len: usize) -> IterVar {
     IterVar { var: Var::index(name), len, iter_type: IterType::Reduce }
 }
 
@@ -64,7 +64,7 @@ mod tests {
     fn gemm() -> (Tensor, Tensor, Tensor) {
         let a = te::placeholder(vec![4, 4], DType::F32, "A").unwrap();
         let b = te::placeholder(vec![4, 4], DType::F32, "B").unwrap();
-        let k = te::reduce_axis("k", 4);
+        let k = te::axis_reduce("k", 4);
         let c = te::compute(vec![4, 4], "C", |axes| {
             let i = &axes[0];
             let j = &axes[1];

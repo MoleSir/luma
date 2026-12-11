@@ -28,13 +28,13 @@ fn tirx_transpose() -> anyhow::Result<tirx::Function> {
     let xt = x.transpose(0, 1)?;
 
     let body = tirx::grid([("i", 4), ("j", 4)], |[i, j]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 4, i);
-        let vj = block.spatial_axis("vj", 4, j);
+        let mut block = tirx::BlockBuilder::new("Y");
+        let vi = block.axis_spatial("vi", 4, i);
+        let vj = block.axis_spatial("vj", 4, j);
 
         block.body(y.store([&vi, &vj], xt.load([&vi, &vj])));
 
-        block.build("Y").unwrap()
+        block.build().unwrap()
     });
 
     Ok(func.build(body))

@@ -37,7 +37,7 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     out_shape.push(m);
     out_shape.push(n);
 
-    let reduce = te::reduce_axis(unique_name("k"), k);
+    let reduce = te::axis_reduce(unique_name("k"), k);
     let kvar = &reduce.var;
     te::compute(out_shape, unique_name("matmul"), |axes| {
         let batch_axes = &axes[..rank - 2];
@@ -70,7 +70,7 @@ pub fn reduce(a: &Tensor, kind: ReduceKind, axis: usize, keepdim: bool) -> Resul
         out_shape.remove(axis);
     }
 
-    let reduce = te::reduce_axis(unique_name("reduce"), input_shape[axis]);
+    let reduce = te::axis_reduce(unique_name("reduce"), input_shape[axis]);
     let reduce_var = &reduce.var;
 
     te::compute(out_shape, unique_name("reduce"), |axes| {

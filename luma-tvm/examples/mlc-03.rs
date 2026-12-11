@@ -73,11 +73,11 @@ fn tir_relu(name: &str, n: usize) -> anyhow::Result<tirx::Function> {
     let y = builder.param_output("Y", [1, n], DType::F32);
 
     let body = tirx::grid([("i", 1), ("j", n)], |[i, j]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 1, i);
-        let vj = block.spatial_axis("vj", n, j);
+        let mut block = tirx::BlockBuilder::new("Y");
+        let vi = block.axis_spatial("vi", 1, i);
+        let vj = block.axis_spatial("vj", n, j);
         block.body(y.store([&vi, &vj], tirx::max(0.0f32, x.load([&vi, &vj]))));
-        block.build("Y").unwrap()
+        block.build().unwrap()
     });
 
     Ok(builder.build(body))
@@ -92,21 +92,21 @@ fn tir_linear(name: &str, m: usize, n: usize) -> anyhow::Result<tirx::Function> 
     let t = builder.alloc_buffer("T", [1, n], DType::F32);
 
     let mm = tirx::grid([("i", 1), ("j", n), ("kk", m)], |[i, j, kk]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 1, i);
-        let vj = block.spatial_axis("vj", n, j);
-        let vk = block.reduce_axis("vk", m, kk);
+        let mut block = tirx::BlockBuilder::new("T");
+        let vi = block.axis_spatial("vi", 1, i);
+        let vj = block.axis_spatial("vj", n, j);
+        let vk = block.axis_reduce("vk", m, kk);
         block.init(t.store([&vi, &vj], 0.0f32));
         block.body(t.store([&vi, &vj], x.load([&vi, &vk]) * w.load([&vj, &vk]) + t.load([&vi, &vj])));
-        block.build("T").unwrap()
+        block.build().unwrap()
     });
 
     let add = tirx::grid([("i", 1), ("j", n)], |[i, j]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 1, i);
-        let vj = block.spatial_axis("vj", n, j);
+        let mut block = tirx::BlockBuilder::new("Y");
+        let vi = block.axis_spatial("vi", 1, i);
+        let vj = block.axis_spatial("vj", n, j);
         block.body(y.store([&vi, &vj], t.load([&vi, &vj]) + b.load([&vj])));
-        block.build("Y").unwrap()
+        block.build().unwrap()
     });
 
     Ok(builder.build(tirx::Stmt::Seq(vec![mm, add])))

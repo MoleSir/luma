@@ -11,7 +11,7 @@ fn main() {
 
     let a = te::placeholder(vec![n, n], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![n, n], DType::F32, "B").unwrap();
-    let k = te::reduce_axis("k", n);
+    let k = te::axis_reduce("k", n);
     let c = te::compute(vec![n, n], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
 
     let func = te::lower(&c).unwrap();

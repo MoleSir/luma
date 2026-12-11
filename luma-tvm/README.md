@@ -15,7 +15,7 @@ C source ──▶ cc ──▶ dlopen ──▶ compiled kernel
                         CompiledKernel + DynTensor
 ```
 
-- **TE**: describe each output element (`compute`, `compute_reduce`, `placeholder`, `reduce_axis`, `sum` / `max` / `min`, elementwise operators).
+- **TE**: describe each output element (`compute`, `compute_reduce`, `placeholder`, `axis_reduce`, `sum` / `max` / `min`, elementwise operators).
 - **Lower**: turn a TE graph into one `tir::Function`. The output and placeholders are buffer parameters; every intermediate compute (and reduce temporary) becomes an `alloc_buffers` entry of the root block, so multi-stage graphs are materialized and emitted in topological order.
 - **Schedule**: transform the TIR loop plan without changing the math (`split`, `fuse`, `reorder`, `parallel`, `vectorize`, `unroll`, `compute_at`).
 - **Run**: generate C, compile it with the system `cc`, load it with `libloading`, and execute it through `CompiledKernel` on luma tensors. The C backend uses `Cpu`, so inputs and outputs are `DynTensor<Cpu>` — no bespoke host-tensor type.

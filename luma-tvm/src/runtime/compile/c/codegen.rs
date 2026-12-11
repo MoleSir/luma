@@ -898,10 +898,10 @@ mod tests {
         let c = builder.param_output("C", [4], DType::F32);
 
         let body = grid([("i", 4)], |[i]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 4, i);
+            let mut block = BlockBuilder::new("C");
+            let vi = block.axis_spatial("vi", 4, i);
             block.body(c.store([&vi], a.load([&vi]) + b.load([&vi])));
-            block.build("C").unwrap()
+            block.build().unwrap()
         });
         builder.build(body)
     }
@@ -922,11 +922,11 @@ mod tests {
         let out = builder.param_output("Y", [3, 2], DType::F32);
 
         let body = grid([("i", 3), ("j", 2)], |[i, j]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 3, i);
-            let vj = block.spatial_axis("vj", 2, j);
+            let mut block = BlockBuilder::new("B");
+            let vi = block.axis_spatial("vi", 3, i);
+            let vj = block.axis_spatial("vj", 2, j);
             block.body(Stmt::Seq(vec![view.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]));
-            block.build("B").unwrap()
+            block.build().unwrap()
         });
 
         let generated = generate_c(&builder.build(body)).unwrap();
@@ -940,13 +940,13 @@ mod tests {
         let out = builder.param_output("Y", [2, 3], DType::F32);
 
         let body = grid([("i", 2), ("j", 3)], |[i, j]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 2, i);
-            let vj = block.spatial_axis("vj", 3, j);
+            let mut block = BlockBuilder::new("B");
+            let vi = block.axis_spatial("vi", 2, i);
+            let vj = block.axis_spatial("vj", 3, j);
             let temp = Buffer::new_strided("T", [2, 3], DType::F32, crate::ir::tirx::BufferKind::Local, vec![4, 1], 5).unwrap();
             block.alloc_buffer(temp.clone());
             block.body(Stmt::Seq(vec![temp.store([&vi, &vj], out.load([&vi, &vj])), out.store([&vi, &vj], temp.load([&vi, &vj]))]));
-            block.build("B").unwrap()
+            block.build().unwrap()
         });
 
         let generated = generate_c(&builder.build(body)).unwrap();
@@ -960,10 +960,10 @@ mod tests {
         let mut builder = FunctionBuilder::new("input_write");
         let a = builder.param_tensor("A", [4], DType::F32);
         let body = grid([("i", 4)], |[i]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 4, i);
+            let mut block = BlockBuilder::new("B");
+            let vi = block.axis_spatial("vi", 4, i);
             block.body(a.store([&vi], 1.0f32));
-            block.build("B").unwrap()
+            block.build().unwrap()
         });
 
         assert!(matches!(generate_c(&builder.build(body)), Err(CCompileError::Unsupported(_))));
@@ -1022,18 +1022,18 @@ mod tests {
         let out = builder.param_output("Y", [2, 3], DType::F32);
 
         let write = grid([("i", 3), ("j", 2)], |[i, j]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 3, i);
-            let vj = block.spatial_axis("vj", 2, j);
+            let mut block = BlockBuilder::new("write");
+            let vi = block.axis_spatial("vi", 3, i);
+            let vj = block.axis_spatial("vj", 2, j);
             block.body(view.store([&vi, &vj], 1.0f32));
-            block.build("write").unwrap()
+            block.build().unwrap()
         });
         let read = grid([("i", 2), ("j", 3)], |[i, j]| {
-            let mut block = BlockBuilder::new();
-            let vi = block.spatial_axis("vi", 2, i);
-            let vj = block.spatial_axis("vj", 3, j);
+            let mut block = BlockBuilder::new("read");
+            let vi = block.axis_spatial("vi", 2, i);
+            let vj = block.axis_spatial("vj", 3, j);
             block.body(out.store([&vi, &vj], base.load([&vi, &vj])));
-            block.build("read").unwrap()
+            block.build().unwrap()
         });
 
         let generated = generate_c(&builder.build(Stmt::Seq(vec![write, read]))).unwrap();

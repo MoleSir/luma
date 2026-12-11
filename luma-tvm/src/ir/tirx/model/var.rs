@@ -61,6 +61,11 @@ impl Var {
 }
 
 impl IterVar {
+    pub fn new(name: impl Into<String>, kind: IterType, len: usize) -> Self {
+        let var = Var::index(name);
+        Self { var, len, iter_type: kind }
+    }
+
     pub fn spatial(name: impl Into<String>, len: usize) -> Self {
         let var = Var::index(name);
         Self { var, len, iter_type: IterType::Spatial }

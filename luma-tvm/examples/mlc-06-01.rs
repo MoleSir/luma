@@ -70,14 +70,14 @@ fn gemm() -> tirx::Function {
     let c = func_builder.param_output("C", [1024, 1024], DType::F32);
 
     let body = tirx::grid([("i", 1024), ("j", 1024), ("k", 1024)], |[i, j, k]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 1024, i);
-        let vj = block.spatial_axis("vj", 1024, j);
-        let vk = block.reduce_axis("vk", 1024, k);
+        let mut block = tirx::BlockBuilder::new("C");
+        let vi = block.axis_spatial("vi", 1024, i);
+        let vj = block.axis_spatial("vj", 1024, j);
+        let vk = block.axis_reduce("vk", 1024, k);
 
         block.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
 
-        block.build("C").expect("failed to build the GEMM block")
+        block.build().expect("failed to build the GEMM block")
     });
 
     func_builder.build(body)

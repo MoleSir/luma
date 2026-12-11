@@ -9,12 +9,12 @@ fn gemm() -> Function {
     let c = func_builder.param_output("C", [128, 128], DType::F32);
 
     let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut builder = BlockBuilder::new();
-        let vi = builder.spatial_axis("vi", 128, i);
-        let vj = builder.spatial_axis("vj", 128, j);
-        let vk = builder.reduce_axis("vk", 128, k);
+        let mut builder = BlockBuilder::new("C");
+        let vi = builder.axis_spatial("vi", 128, i);
+        let vj = builder.axis_spatial("vj", 128, j);
+        let vk = builder.axis_reduce("vk", 128, k);
         builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
-        builder.build("C").unwrap()
+        builder.build().unwrap()
     });
 
     func_builder.build(body)
@@ -332,11 +332,11 @@ fn block_reads_exclude_buffers_aliasing_writes() {
     let out = builder.param_output("Y", [2, 3], DType::F32);
 
     let body = grid([("i", 2), ("j", 3)], |[i, j]| {
-        let mut block = BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 2, i);
-        let vj = block.spatial_axis("vj", 3, j);
+        let mut block = BlockBuilder::new("B");
+        let vi = block.axis_spatial("vi", 2, i);
+        let vj = block.axis_spatial("vj", 3, j);
         block.body(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], view.load([&vi, &vj]))]));
-        block.build("B").unwrap()
+        block.build().unwrap()
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();
@@ -356,11 +356,11 @@ fn block_reads_include_independent_buffers() {
     let out = builder.param_output("Y", [2, 3], DType::F32);
 
     let body = grid([("i", 2), ("j", 3)], |[i, j]| {
-        let mut block = BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 2, i);
-        let vj = block.spatial_axis("vj", 3, j);
+        let mut block = BlockBuilder::new("B");
+        let vi = block.axis_spatial("vi", 2, i);
+        let vj = block.axis_spatial("vj", 3, j);
         block.body(Stmt::Seq(vec![a.store([&vi, &vj], 1.0f32), out.store([&vi, &vj], b.load([&vi, &vj]))]));
-        block.build("B").unwrap()
+        block.build().unwrap()
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();
@@ -379,11 +379,11 @@ fn block_written_data_deduplicates_aliases() {
     let view = a.reshape([3, 2]).unwrap();
 
     let body = grid([("i", 3), ("j", 2)], |[i, j]| {
-        let mut block = BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 3, i);
-        let vj = block.spatial_axis("vj", 2, j);
+        let mut block = BlockBuilder::new("B");
+        let vi = block.axis_spatial("vi", 3, i);
+        let vj = block.axis_spatial("vj", 2, j);
         block.body(view.store([&vi, &vj], 0.0f32));
-        block.build("B").unwrap()
+        block.build().unwrap()
     });
 
     let schedule = Schedule::new(builder.build(body)).unwrap();

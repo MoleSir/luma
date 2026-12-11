@@ -121,6 +121,13 @@ impl Schedule {
         Ok(self.graph.for_ancestors(block_ref.id))
     }
 
+    pub fn get_loops_n<const N: usize>(&self, block_ref: &BlockRef) -> Result<[LoopRef; N]> {
+        let loops = self.get_loops(block_ref)?;
+        loops.try_into().map_err(|loops: Vec<LoopRef>| {
+            Error::MalformedIr(format!("expected {} loops, found {}", N, loops.len()))
+        })
+    }
+
     /// 输入 NodeId，取出对应的 ForStmt
     pub fn as_for(&self, id: arena::NodeId) -> Result<&arena::ForStmt> {
         match self.as_stmt(id)? {

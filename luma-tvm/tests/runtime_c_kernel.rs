@@ -14,7 +14,7 @@ fn elementwise() -> tirx::Function {
 fn matmul() -> tirx::Function {
     let a = te::placeholder(vec![2, 3], DType::F32, "A").unwrap();
     let b = te::placeholder(vec![3, 2], DType::F32, "B").unwrap();
-    let k = te::reduce_axis("k", 3);
+    let k = te::axis_reduce("k", 3);
     let c = te::compute(vec![2, 2], "C", |axes| te::sum(a.at([&axes[0], &k.var]) * b.at([&k.var, &axes[1]]), k.clone())).unwrap();
     te::lower(&c).unwrap()
 }

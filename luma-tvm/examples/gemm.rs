@@ -7,14 +7,14 @@ fn main() {
     let c = func_builder.param_output("C", [128, 128], DType::F32);
 
     let body = tirx::grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-        let mut block = tirx::BlockBuilder::new();
-        let vi = block.spatial_axis("vi", 128, i);
-        let vj = block.spatial_axis("vj", 128, j);
-        let vk = block.reduce_axis("vk", 128, k);
+        let mut block = tirx::BlockBuilder::new("C");
+        let vi = block.axis_spatial("vi", 128, i);
+        let vj = block.axis_spatial("vj", 128, j);
+        let vk = block.axis_reduce("vk", 128, k);
 
         block.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
 
-        block.build("C").expect("failed to build the GEMM block")
+        block.build().expect("failed to build the GEMM block")
     });
 
     let func = func_builder.build(body);

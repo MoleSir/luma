@@ -1,5 +1,5 @@
 use crate::ir::tirx::{
-    Block, BlockStmt, Buffer, BufferKind, Error, Expr, ForKind, ForStmt, Function, IterVar, Param, ParamKind, Result, Stmt, Var,
+    Block, BlockStmt, Buffer, BufferKind, Error, Expr, ForKind, ForStmt, Function, IterType, IterVar, Param, ParamKind, Result, Stmt, Var,
 };
 use crate::ir::{AttrValue, DType, Shape};
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,7 @@ where
 // =============================================================================
 
 pub struct BlockBuilder {
+    name: String,
     // (block axis, iter_value)
     axes: Vec<(IterVar, Expr)>,
     init: Option<Stmt>,
@@ -38,19 +39,47 @@ pub struct BlockBuilder {
 }
 
 impl BlockBuilder {
-    pub fn new() -> Self {
-        Self { axes: Vec::new(), init: None, alloc_buffers: Vec::new(), predicate: None, body: None }
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), axes: Vec::new(), init: None, alloc_buffers: Vec::new(), predicate: None, body: None }
     }
 
-    pub fn spatial_axis(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
+    pub fn axis_remap<const N: usize, S, E>(&mut self, names: [S; N], kinds: [IterType; N], lens: [usize; N], values: [E; N]) -> [Var; N] 
+    where   
+        S: Into<String>,
+        E: Into<Expr>,
+    {
+        let mut names = names.into_iter();
+        let mut kinds = kinds.into_iter();
+        let mut lens = lens.into_iter();
+        let mut values = values.into_iter();
+    
+        std::array::from_fn(|_| {
+            self.axis(
+                names.next().unwrap().into(),
+                kinds.next().unwrap(),
+                lens.next().unwrap(),
+                values.next().unwrap().into(),
+            )
+        })
+    }
+
+    // TODO: axis_
+    pub fn axis_spatial(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
         let iter = IterVar::spatial(name, len);
         let var = iter.var.clone();
         self.axes.push((iter, value.into()));
         var
     }
 
-    pub fn reduce_axis(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
+    pub fn axis_reduce(&mut self, name: impl Into<String>, len: usize, value: impl Into<Expr>) -> Var {
         let iter = IterVar::reduce(name, len);
+        let var = iter.var.clone();
+        self.axes.push((iter, value.into()));
+        var
+    }
+
+    pub fn axis(&mut self, name: impl Into<String>, kind: IterType, len: usize, value: impl Into<Expr>) -> Var {
+        let iter = IterVar::new(name, kind, len);
         let var = iter.var.clone();
         self.axes.push((iter, value.into()));
         var
@@ -77,9 +106,8 @@ impl BlockBuilder {
         self
     }
 
-    pub fn build(self, name: impl Into<String>) -> Result<Stmt> {
-        let name = name.into();
-        let BlockBuilder { axes, init, alloc_buffers, predicate, body } = self;
+    pub fn build(self) -> Result<Stmt> {
+        let BlockBuilder { name, axes, init, alloc_buffers, predicate, body } = self;
 
         // 取出 body 计算部分
         let body = body.ok_or_else(|| Error::MissingBody(name.to_string()))?;
@@ -97,12 +125,6 @@ impl BlockBuilder {
         let block = Block { name, iter_vars, body: Box::new(body), init: init.map(Box::new), alloc_buffers };
 
         Ok(Stmt::Block(BlockStmt { iter_values, predicate: predicate.unwrap_or(Expr::boolean(true)), block: Box::new(block) }))
-    }
-}
-
-impl Default for BlockBuilder {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -224,12 +246,12 @@ mod tests {
         let c = func_builder.param_output("C", [128, 128], DType::F32);
 
         let body = grid([("i", 128), ("j", 128), ("k", 128)], |[i, j, k]| {
-            let mut builder = BlockBuilder::new();
-            let vi = builder.spatial_axis("vi", 128, i);
-            let vj = builder.spatial_axis("vj", 128, j);
-            let vk = builder.reduce_axis("vk", 128, k);
+            let mut builder = BlockBuilder::new("C");
+            let vi = builder.axis_spatial("vi", 128, i);
+            let vj = builder.axis_spatial("vj", 128, j);
+            let vk = builder.axis_reduce("vk", 128, k);
             builder.init(c.store([&vi, &vj], 0.0f32)).body(c.store([&vi, &vj], a.load([&vi, &vk]) * b.load([&vk, &vj])));
-            builder.build("C").unwrap()
+            builder.build().unwrap()
         });
 
         let func = func_builder.build(body);
