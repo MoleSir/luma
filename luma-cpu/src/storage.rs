@@ -85,6 +85,15 @@ impl CpuFloatStorage {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    pub fn ptr(&self) -> *mut std::ffi::c_void {
+        match self {
+            CpuFloatStorage::F32(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+            CpuFloatStorage::F64(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+            CpuFloatStorage::F16(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+            CpuFloatStorage::BF16(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+        }
+    }
 }
 
 /// Backing buffer for an `Int`-kind tensor on the CPU.
@@ -144,6 +153,14 @@ impl CpuIntStorage {
         }
     }
 
+    pub fn ptr(&self) -> *mut std::ffi::c_void {
+        match self {
+            CpuIntStorage::I32(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+            CpuIntStorage::U32(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+            CpuIntStorage::U8(v, _) => v.as_ptr() as *mut std::ffi::c_void,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -163,6 +180,10 @@ impl Drop for CpuBoolStorage {
 impl CpuBoolStorage {
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+
+    pub fn ptr(&self) -> *mut std::ffi::c_void {
+        self.0.as_ptr() as *mut std::ffi::c_void
     }
 
     pub fn is_empty(&self) -> bool {

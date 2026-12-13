@@ -87,4 +87,4 @@ prost = "0.12.1"
 pollster = "1.0"
 anyhow = "1.0"
 parking_lot = { version = "0.12", features = ["arc_lock"] }
-mlirs = { path = "../mlirs" }
+mlirs = "0.2.0"

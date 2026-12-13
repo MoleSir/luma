@@ -38,7 +38,23 @@ impl<D: Device> Tensor<D, Bool> {
     }
 }
 
-// ---- accessors ----
+// ============================================================================ //
+//            construct 
+// ============================================================================ //
+
+impl<Dev: Device> DynTensor<Dev> {
+    pub fn zeros(shape: &Shape, dtype: DType, device: &Dev) -> crate::Result<Self> {
+        Ok(match dtype.kind() {
+            DTypeKindTag::Float => Tensor::<Dev, Float>::zeros(shape.clone(), (device, dtype.as_float()))?.into(),
+            DTypeKindTag::Int => Tensor::<Dev, Int>::zeros(shape.clone(), (device, dtype.as_int()))?.into(),
+            DTypeKindTag::Bool => Tensor::<Dev, Bool>::zeros(shape.clone(), (device, BoolDType::Bool))?.into(),
+        })
+    }
+}
+
+// ============================================================================ //
+//            accessors
+// ============================================================================ //
 
 impl<D: Device> DynTensor<D> {
     /// Runtime element type.
@@ -82,7 +98,9 @@ impl<D: Device> DynTensor<D> {
     }
 }
 
-// ---- checked conversions ----
+// ============================================================================ //
+//            conversions
+// ============================================================================ //
 
 impl<D: Device> DynTensor<D> {
     /// Borrow as a Float tensor, or `None`.
@@ -134,7 +152,9 @@ impl<D: Device> DynTensor<D> {
     }
 }
 
-// ---- I/O ----
+// ============================================================================ //
+//            IO
+// ============================================================================ //
 
 impl<D: Device> DynTensor<D> {
     /// Create a `DynTensor` from raw little-endian bytes and a runtime [`DType`].
@@ -160,7 +180,9 @@ impl<D: Device> DynTensor<D> {
     }
 }
 
-// ---- From impls ----
+// ============================================================================ //
+//            From impls
+// ============================================================================ //
 
 impl<D: Device> From<Tensor<D, Float>> for DynTensor<D> {
     fn from(t: Tensor<D, Float>) -> Self {
@@ -180,7 +202,9 @@ impl<D: Device> From<Tensor<D, Bool>> for DynTensor<D> {
     }
 }
 
-// ---- Display ----
+// ============================================================================ //
+//            Display / Clone
+// ============================================================================ //
 
 impl<D: Device> std::fmt::Display for DynTensor<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -191,8 +215,6 @@ impl<D: Device> std::fmt::Display for DynTensor<D> {
         }
     }
 }
-
-// ---- Clone (Tensor is Clone via Arc) ----
 
 impl<D: Device> Clone for DynTensor<D> {
     fn clone(&self) -> Self {

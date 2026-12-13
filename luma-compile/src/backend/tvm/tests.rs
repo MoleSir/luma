@@ -2,7 +2,7 @@ use super::*;
 use crate::{NodeOp, Scalar, backend::GraphBackend};
 use luma_cpu::{Cpu, CpuBoolStorage, CpuFloatStorage, CpuIntStorage};
 use luma_nn::{Linear, Module, ModuleForward, NnResult, Parameter};
-use luma_tensor::{BinaryOp, CmpOp, Device, Float, FloatDType, FloatUnaryOp, ReduceOp, Tensor};
+use luma_tensor::{BinaryOp, CmpOp, DType, Device, Float, FloatDType, FloatUnaryOp, ReduceOp, Shape, Tensor};
 use luma_tvm::runtime::c::CCompiledKernel;
 
 fn cc_available() -> bool {

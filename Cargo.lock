@@ -1531,7 +1531,9 @@ dependencies = [
 
 [[package]]
 name = "mlirs"
-version = "0.1.0"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5d4b96a45b0a7f95bc7d4b3a2b096b96b50d1d6ee4c882edb72fcdc5bac6b79"
 dependencies = [
  "anyhow",
  "mlirs-macro",
@@ -1544,6 +1546,8 @@ dependencies = [
 [[package]]
 name = "mlirs-macro"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "befb209388506b733ab43676838caa10d29cd1e1c83fcb077c9e2a7bb3af2a9e"
 dependencies = [
  "proc-macro2",
  "quote",

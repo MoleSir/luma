@@ -1,5 +1,3 @@
-//! luma `DType` → mlirs type mapping and row-major strides.
-
 use super::{MlirError, MlirResult};
 use luma_tensor::DType;
 use mlirs::Ref;

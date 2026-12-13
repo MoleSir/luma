@@ -1,5 +1,4 @@
 use super::{MlirConfig, MlirGraphBackend};
-use crate::backend::GraphBackend;
 use crate::{Graph, NativeGraphBackend, NodeOp, Scalar};
 use luma_cpu::Cpu;
 use luma_tensor::{BinaryOp, CmpOp, DType, DynTensor, FloatUnaryOp, Shape, Tensor};

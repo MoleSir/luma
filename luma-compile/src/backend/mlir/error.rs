@@ -56,3 +56,9 @@ pub enum MlirError {
 }
 
 pub type MlirResult<T> = std::result::Result<T, MlirError>;
+
+impl MlirError {
+    pub fn input_mismatch(idx: usize, expected_dtype: DType, expected_shape: Shape, got_dtype: DType, got_shape: Shape) -> Self {
+        Self::InputMismatch { idx, expected_dtype, expected_shape, got_dtype, got_shape }
+    }
+}

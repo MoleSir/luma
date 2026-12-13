@@ -1,10 +1,10 @@
-mod common;
+mod native;
 pub mod mlir;
 pub mod tvm;
 
 pub mod mem;
 use crate::Graph;
-pub use common::{NativeGraphBackend, Step};
+pub use native::{NativeGraphBackend, Step};
 use luma_tensor::{Device, DynTensor};
 
 pub trait GraphBackend: Sized {
