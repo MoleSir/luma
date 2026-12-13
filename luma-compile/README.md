@@ -33,6 +33,31 @@ let b = a.relu().unwrap();
 println!("{}", trace.graph().lock().unwrap());
 ```
 
+## MLIR backend (M1)
+
+```sh
+MLIR_BIN_DIR=/path/to/llvm-build/bin \
+LUMA_MLIR_DUMP=/tmp/luma-mlir \
+cargo run -p luma-compile --example mlir_m1
+```
+
+`MlirGraphBackend` builds the graph with `mlirs`, lowers it to one `func.func`
+over `memref`s, runs `mlir-opt`/`mlir-translate`/`llc`, links a shared library,
+and calls the exported `luma_run(void **args)` through `libloading`.
+
+M1 covers:
+
+- elementwise: binary, scalar LHS/RHS, compare, cast, bool logic, unary int/float;
+- views: reshape, transpose, permute, narrow, slice, squeeze, unsqueeze
+  (materialized by `linalg.generic` copies for now);
+- `F32`/`F64`/`I32`/`U8`/`U32`/`Bool`.
+
+Not yet: matmul, reduce, softmax, broadcast, gather/scatter/cat, and fusion.
+Those return a compile-time `UnsupportedNode` error.
+
+Generated `kernel.mlir`, `kernel.llvm.mlir`, `kernel.ll`, `kernel.o`, and
+`wrapper.c` stay under `LUMA_MLIR_DUMP/run-*` for inspection.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

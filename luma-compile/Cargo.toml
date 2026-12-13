@@ -20,3 +20,5 @@ luma-nn = { workspace = true }
 luma-macros = { workspace = true }
 thiserror = { workspace = true }
 thiserrorctx = { workspace = true }
+libloading = { workspace = true }
+mlirs = { workspace = true }

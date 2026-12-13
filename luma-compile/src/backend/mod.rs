@@ -1,5 +1,5 @@
 mod common;
-// #[cfg(feature = "tvm")]
+pub mod mlir;
 pub mod tvm;
 
 pub mod mem;
